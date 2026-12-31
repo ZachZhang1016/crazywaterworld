@@ -7,11 +7,14 @@ import {activityRankCatalog,readActivityRanking} from './activity-rankings.mjs';
 import {readActivityStatistics} from './activity-statistics.mjs';
 import { giftCodeStatus, giftCodeSummary, startGiftCodeBatch } from './gift-codes.mjs';
 import {runtimeProgress} from './runtime-progress.mjs';
+import { currentWork, focusProgress, watchFocus } from './focus-progress.mjs';
 import {watchTreasureTravel} from './treasure-follow.mjs';
 import {watchFleetMaintenance,fleetMaintenanceEnabled} from './fleet-maintenance.mjs';
 import {readPirateSweeps} from './pirate-sweeps.mjs';
 import {readWorldTarget} from './world-target.mjs';
 import {readWorldBoss} from './world-boss.mjs';
+import {readResourceFields} from './resource-field-auto.mjs';
+import { readChipMineGuilds, readChipMines } from './chip-mine-auto.mjs';
 import { readWeekCalendar, claimReportRewards, rewardData } from './missing-rewards.mjs';
 import { readWorldOverview } from './world-overview.mjs';
 import { readAllianceRadar } from './alliance-radar.mjs';
@@ -109,7 +112,7 @@ const pageAsset = {
   etag: '"' + createHash('sha1').update(pageRaw).digest('hex').slice(0, 16) + '"',
 };
 
-export function createConsole({ host = '127.0.0.1', port = 17321 }) {
+export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs = 1000 }) {
   const protocol = loadProtocol();
   const globalLog = [];
   const streams = new Set();
@@ -181,6 +184,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
       preferencesSavedAt: detailed.savedAt,
       paused: saved?.paused === true,
       generation: 0,
+      interrupted: false,
       client: null,
       connecting: null,
       player: null,
@@ -298,6 +302,9 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
 
   function wire(session, instance) {
     watchBasePushes(instance);
+    // 界面、调度和各玩法各自监听同一连接，数量固定，提高上限避免误报泄漏。
+    instance.setMaxListeners?.(30);
+    watchFocus(instance);
     instance.on('message', ({name,body}) => {
       if(name==='RecruitInfoResponse')instance.freeRecruitTimes={hero:body.hero?.freeEndTimeSeconds,antique:body.antique?.freeEndTimeSeconds};
       if(name==='RecruitStartResponse'||name==='AntiqueRecruitResponse'){
@@ -429,7 +436,51 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
     for (const task of session.trials.values()) task.stop(reason);
     const loop = session.loop;
     if (!loop.running || loop.controller?.signal.aborted) return;
+    if (!kicked && canRecover(session)) {
+      loop.controller.abort();
+      emit(session, 'info', reason);
+      scheduleRecovery(session);
+      return;
+    }
+    const continuous = loop.rounds === 0;
     stopLoop(session, reason + '，已停止挂机');
+    // 被顶号不自动抢回；记下原来在持续挂机，用户点“恢复托管”时接着跑。
+    session.interrupted = kicked && continuous;
+  }
+
+  // 只恢复持续挂机的网络掉线；被顶号、登录被拒、用户停止和暂停托管都不重连。
+  function canRecover(session) { return session.preferences?.loop.autoReconnect === true && session.loop.rounds === 0 && !session.paused; }
+
+  function cancelRecovery(session) {
+    const waiting = !!session.recovery;
+    clearTimeout(session.recovery?.timer);
+    session.recovery = null;
+    return waiting;
+  }
+
+  function scheduleRecovery(session) {
+    const attempts = (session.recovery?.attempts ?? 0) + 1;
+    cancelRecovery(session);
+    const seconds = Math.min(300, 10 * 2 ** Math.min(attempts - 1, 5)), recovery = { attempts, timer: null };
+    recovery.timer = setTimeout(() => { void recover(session, recovery); }, seconds * recoveryUnitMs);
+    recovery.timer.unref?.();
+    session.recovery = recovery;
+    emit(session, 'info', seconds + ' 秒后自动重连（第 ' + attempts + ' 次）。要自己上号请先点“暂停托管”');
+  }
+
+  async function recover(session, recovery) {
+    recovery.timer = null;
+    await session.loop.job;
+    if (session.recovery !== recovery) return;
+    const account = loadStore().accounts.find(item => item.id === session.id);
+    if (!account || session.loop.running || !canRecover(session)) {
+      cancelRecovery(session);
+      if (account && !session.loop.running && !session.paused) saveAutomation(session.id, { enabled: false });
+      return;
+    }
+    if (!session.client?.connected) { session.client?.stop(); session.client = null; session.player = null; }
+    try { startLoop(session, account, { recovery }); }
+    catch (error) { cancelRecovery(session); saveAutomation(session.id, { enabled: false }); emit(session, 'error', '自动重连失败：' + error.message); }
   }
 
   // 每次连接把服务端给的昵称/等级/区服写回账号文件，账号列表里就能看到人话标记。
@@ -799,6 +850,20 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
         json(members);
         return;
       }
+      if (route === 'GET /api/settings/guilds') {
+        const { session } = scoped_(parsed);
+        if (!session.client?.connected || session.paused) throw new Error('请先连接当前账号，再读取联盟列表');
+        json({ options: await readJob(session, () => readChipMineGuilds(session.client, loadConfigSafe(), session.player)) });
+        return;
+      }
+      if (route === 'GET /api/settings/war-cities') {
+        const { session } = scoped_(parsed);
+        if (!session.client?.connected || session.paused) throw new Error('请先连接当前账号，再读取今日宣战城市');
+        const war = await readJob(session, () => readCityWar(session.client, protocol, loadConfigSafe(), session.player, null));
+        if (war.reason) throw new Error(war.reason);
+        json({ options: war.targets.map(row => ({ value: row.ref, label: row.name + '（' + row.id + '）' })), notes: war.notes });
+        return;
+      }
       if (route === 'POST /api/settings/validate') {
         const { session } = scoped_(parsed);
         const payload = jsonBody();
@@ -832,7 +897,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
         if (!config) throw new Error('缺少游戏配置表，暂时不能预览');
         const settings = validateSettings(payload.settings ?? settingsView(session).settings, { catalog: settingsCatalog(config) });
         const category = payload.category ?? 'base';
-        if (!['base', 'world', 'heroes', 'daily', 'runtime', 'cityWar', 'forge', 'antique', 'activity', 'radar', 'pirateHunt', 'fleetDispatch','worldBoss','pirateSweep'].includes(category)) throw new Error('不支持的预览分类');
+        if (!['base', 'world', 'heroes', 'daily', 'runtime', 'cityWar', 'forge', 'antique', 'activity', 'radar', 'pirateHunt', 'fleetDispatch','worldBoss','resourceField','chipMine','pirateSweep'].includes(category)) throw new Error('不支持的预览分类');
 
         if (category === 'runtime') {
           json({ checkedAt: new Date().toISOString(), usage: usageFor(session).snapshot(), actions: [], counts: {}, viewOnly: true, scopeLabel: '运行安排（仅查看，不执行）',
@@ -850,7 +915,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
           });
           // 草稿预览的预留结果仅在本请求使用，绝不写入运行中的调度缓存。
           let previewCityReserved=[];
-          if(['radar','pirateHunt','worldBoss'].includes(category)&&settings.cityWar.enabled&&settings.cityWar.reserveDuringWar){
+          if(['radar','pirateHunt','worldBoss','resourceField','chipMine'].includes(category)&&settings.cityWar.enabled&&settings.cityWar.reserveDuringWar){
             const war=await readCityWar(client,protocol,config,session.player,settings.cityWar);
             previewCityReserved=war.reason?[...settings.cityWar.fleetIds]:cityWarReservedFleets(war,settings);
           }
@@ -873,6 +938,21 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
             else if(!state.reason)plan.actions.push({kind:'worldBoss',label:state.fleets.find(f=>!f.reason).buildingId+' → 世界Boss '+state.boss.bossId,costs:[{id:'汽油',num:state.cost}]});
             return {...output(plan,{fleets:state.fleets.length},'世界Boss首战'),dispatch:{fleets:state.fleets,fuel:state.fuel,pending:pendingPetrol(usageFor(session))}};
           }
+          if(category==='chipMine'){
+            const ledger=usageFor(session),state=await readChipMines(client,config,session.player,settings,ledger,{reservedFleetIds:previewCityReserved});
+            const plan={actions:[],notes:[...(state.rewards?['本期采矿奖励 '+state.rewards.used+'/'+state.rewards.max+'，'+new Date(state.rewards.resetAt*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 重置'+(state.attacksLeft==null?'':'，今日剩余抢占 '+state.attacksLeft+' 次')]:[]),...(settings.chipMine.lowMineFallback&&state.low?[state.low.need?'现有舰队到重置前还差 '+state.low.need+' 次，若中矿仍进不去，'+new Date(state.low.startAt*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 起改去初等硅矿':'现有舰队到重置前就能吃满，不需要初等硅矿']:[]),...state.mines.map(m=>m.name+'（格 '+m.grid+'）已占 '+m.occupied+'/'+m.total),...(state.reason?[state.reason]:[]),...state.notes]};
+            if(!settings.chipMine.enabled)plan.notes.push('自动采集硅矿未开启');
+            else if(state.retreat)plan.actions.push({kind:'chipMine',label:state.retreat.label,costs:[]});
+            else if(state.next)plan.actions.push({kind:'chipMine',label:state.next.label,costs:[{id:'汽油',num:state.cost}]});
+            return {...output(plan,{fleets:state.fleets.length,targets:state.slots.length},'自动采矿'),dispatch:{fleets:state.fleets.map(f=>({name:f.buildingId,reason:f.reason})),fuel:state.fuel,pending:pendingPetrol(ledger)}};
+          }
+          if(category==='resourceField'){
+            const ledger=usageFor(session),state=await readResourceFields(client,config,session.player,settings,ledger,{reservedFleetIds:previewCityReserved});
+            const plan={actions:[],notes:['已占资源田 '+(state.owned?.size??'未同步')+'/'+(state.max??'未同步'),...(state.reason?[state.reason]:[]),...state.notes]};
+            if(!settings.resourceField.enabled)plan.notes.push('资源田自动补占未开启');
+            else if(state.next)plan.actions.push({kind:'resourceField',label:state.next.label,costs:[{id:'汽油',num:state.cost}]});
+            return {...output(plan,{fleets:state.fleets.length,targets:state.candidates.length},'资源田补占'),dispatch:{fleets:state.fleets.map(f=>({name:f.buildingId,reason:f.reason})),fuel:state.fuel,pending:pendingPetrol(ledger)}};
+          }
           if (category === 'radar') {
             const state=await readAllianceRadar(client,config,session.player),ledger=usageFor(session);
             const plan=planRadarPreview(state,settings,ledger,client,{cityReservedFleetIds:previewCityReserved});
@@ -894,7 +974,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
           if (category === 'cityWar') {
             const state = await readCityWar(client, protocol, config, session.player, settings.cityWar);
             const ledger = usageFor(session), pending = ledger.pendingCounters();
-            const plan = planCityWar(state, settings, { usage, keys: ledger.keyRecords(), pendingPetrol: (pending.cityWarPetrol ?? 0) + (pending.treasurePetrol ?? 0) + (pending.piratePetrol ?? 0) + (pending.radarPetrol ?? 0) + (pending.worldBossPetrol ?? 0) });
+            const plan = planCityWar(state, settings, { usage, keys: ledger.keyRecords(), pendingPetrol: (pending.cityWarPetrol ?? 0) + (pending.treasurePetrol ?? 0) + (pending.piratePetrol ?? 0) + (pending.radarPetrol ?? 0) + (pending.worldBossPetrol ?? 0) + (pending.resourceFieldPetrol ?? 0) + (pending.chipMinePetrol ?? 0) });
             const online = await readWorldOnlineReward(client, config, session.player);
             if (!settings.schedule.worldOnlineRewards) plan.notes.push('城战在线奖励自动领取未开启');
             else if (online.ready && worldOnlineRewardKey(session.player, online)) {
@@ -1130,6 +1210,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
         removed?.loop.controller?.abort();
         removed?.pirateAdvance.stop('账号已删除'); removed?.stages.stop('账号已删除'); removed?.mutualAid.stop('账号已删除'); for (const task of removed?.trials.values() ?? []) task.stop('账号已删除');
         removed?.client?.stop();
+        if (sessions.has(account.id)) cancelRecovery(sessions.get(account.id));
         sessions.delete(account.id);
         emit(null, 'info', `已删除账号 ${describeAccount(account).title}`);
         json({ ok: true });
@@ -1225,7 +1306,9 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
           session.paused = paused;
           const generation = ++session.generation;
           if (paused) {
+            const interrupted = session.interrupted;
             stopLoop(session, '账号暂停，结束挂机');
+            session.interrupted = interrupted;
             session.stages.stop('账号已暂停'); session.mutualAid.stop('账号已暂停'); for (const task of session.trials.values()) task.stop('账号已暂停');
             session.client?.stop();
             session.worldClient?.stop();
@@ -1233,7 +1316,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
             emit(session, 'state', '账号已暂停，可以自行上号', { pauseChanged: true });
           } else {
             emit(session, 'state', '账号已恢复托管', { pauseChanged: true });
-            if (account.automation?.enabled) {
+            if (account.automation?.enabled || session.interrupted) {
               await session.loop.job;
               if (generation === session.generation && !session.loop.running) startLoop(session, account);
             }
@@ -1997,7 +2080,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
           session.loop.tasks = tasks;
         }
         if (session.client && payload.enabled) rewardSchedule(session.client).clearTask(task.key);
-        if (!Object.values(session.loop.tasks).some(Boolean) && !hasExtraWork(session.preferences) && !session.preferences?.radar?.enabled && !session.preferences?.worldBoss?.enabled && !treasureAutomationEnabled(session.preferences) && !antiqueEnabled(session.preferences)) stopLoop(session, '全部自动项目已暂停');
+        if (!Object.values(session.loop.tasks).some(Boolean) && !hasExtraWork(session.preferences) && !session.preferences?.radar?.enabled && !session.preferences?.worldBoss?.enabled && !session.preferences?.resourceField?.enabled && !session.preferences?.chipMine?.enabled && !treasureAutomationEnabled(session.preferences) && !antiqueEnabled(session.preferences)) stopLoop(session, '全部自动项目已暂停');
         emit(session, 'info', task.label + (payload.enabled ? nativePreferenceEnabled(session.preferences, task.key) ? '已启用' : '已保存为开启，当前分组总开关仍暂停此动作' : '已暂停'));
         json(loopView(session));
         return;
@@ -2022,28 +2105,36 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
   }
 
   function stopLoop(session, reason) {
+    session.interrupted = false;
     session.pirateAdvance?.stop(reason);
     const loop = session.loop;
+    if (cancelRecovery(session) && (!loop.running || loop.controller?.signal.aborted)) {
+      if (!session.paused) saveAutomation(session.id, { enabled: false });
+      emit(session, 'info', reason + '，已取消自动重连');
+      return;
+    }
     if (!loop.running || loop.controller?.signal.aborted) return;
     if (!session.paused) saveAutomation(session.id, { enabled: false });
     loop.controller.abort();
     emit(session, 'info', reason);
   }
 
-  function startLoop(session, account, { rounds = 0, everySeconds = session.loop.everyMs / 1000 } = {}) {
+  function startLoop(session, account, { rounds = 0, everySeconds = session.loop.everyMs / 1000, recovery = null } = {}) {
     if (session.paused) throw new Error('账号已暂停，请先恢复托管');
     const loop = session.loop;
     if (loop.running) throw new Error('这个账号的挂机已在运行');
     if (!Number.isSafeInteger(rounds) || rounds < 0) throw new Error('轮数必须是非负整数');
     if (!Number.isSafeInteger(everySeconds) || everySeconds < 1 || everySeconds > 86400) throw new Error('间隔秒数需要为 1–86400 的整数');
-    if (!Object.values(loop.tasks).some(Boolean) && !hasExtraWork(session.preferences) && !session.preferences?.radar?.enabled && !session.preferences?.worldBoss?.enabled && !treasureAutomationEnabled(session.preferences) && !cityWarEnabled(session.preferences) && !forgeEnabled(session.preferences) && !antiqueEnabled(session.preferences)) throw new Error('请至少启用一个自动项目');
+    if (!Object.values(loop.tasks).some(Boolean) && !hasExtraWork(session.preferences) && !session.preferences?.radar?.enabled && !session.preferences?.worldBoss?.enabled && !session.preferences?.resourceField?.enabled && !session.preferences?.chipMine?.enabled && !treasureAutomationEnabled(session.preferences) && !cityWarEnabled(session.preferences) && !forgeEnabled(session.preferences) && !antiqueEnabled(session.preferences)) throw new Error('请至少启用一个自动项目');
+    if (session.recovery !== recovery) cancelRecovery(session);
+    session.interrupted = false;
     // Persist only continuous runs for restart. Reserve this account before login awaits.
     saveAutomation(account.id, { enabled: rounds === 0, everySeconds });
     Object.assign(loop, { running: true, rounds, completed: 0, everyMs: everySeconds * 1000,
-      history: [], error: null, controller: new AbortController() });
+      history: [], recent: [], activity: { text: '正在连接并开始挂机', until: null, at: Date.now() }, error: null, controller: new AbortController() });
     const { signal } = loop.controller;
     emit(session, 'info', `自动挂机开始，每 ${everySeconds} 秒检查一次`);
-    let credentialFailed = false;
+    let credentialFailed = false, retry = false;
     loop.job = (async () => {
       try {
         const client = await ensureConnected(session, account);
@@ -2068,7 +2159,9 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
           usageLedger: usageFor(session),
           getEveryMs: () => loop.everyMs,
           onMaintenance:view=>{loop.fleetMaintenance=view;},
+          onActivity:view=>{loop.activity=view;},
           onRound(summary) {
+            session.recovery = null;
             if (summary.world.factories?.length) {
               try {
                 fs.writeFileSync(factoryReportFile(session.id), JSON.stringify({ time: new Date().toLocaleString('zh-CN'), lines: summary.world.factories }));
@@ -2080,7 +2173,8 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
             emit(session, 'info', formatLoopRound(summary), summary.world.population ? { worldUpdated: true } : undefined);
           },
           onStep(entry) {
-            const statusKey = (entry.step?.request==='SetFactoryAutoProduceRequest'?'nativeProduce':null) || entry.taskKey || (['万吨巨轮','城战接续','装备锻造','藏品养成','联盟情报'].includes(entry.category)?entry.category:null) || (entry.step?.kind ? worldTaskKey(entry.step.kind) : null) || entry.category || entry.title || entry.label;
+            if (entry.ok && !entry.skipped && !['pending', 'unknown'].includes(entry.status)) loop.recent = [{ at: Date.now(), text: formatLoopStep(entry) }, ...(loop.recent ?? [])].slice(0, 8);
+            const statusKey = (['SetFactoryAutoProduceRequest','CancelFactoryAutoProduceRequest'].includes(entry.step?.request)?'nativeProduce':null) || entry.taskKey || (['万吨巨轮','城战接续','装备锻造','藏品养成','联盟情报'].includes(entry.category)?entry.category:null) || (entry.step?.kind ? worldTaskKey(entry.step.kind) : null) || entry.category || entry.title || entry.label;
             loop.controlStatus ??= new Map();
             const previous=loop.controlStatus.get(statusKey);
             const text=entry.reason||entry.error||entry.note||(entry.ok?'最近执行成功':'等待检查');
@@ -2096,7 +2190,8 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
       } catch (error) {
         if (!signal.aborted) {
           loop.error = error.message;
-          if (error.loginResponse) credentialFailed = true;
+          if (error.loginResponse) { credentialFailed = true; cancelRecovery(session); }
+          else if (!session.client?.connected && session.client?.fatalReason !== 'SCChannelExpired' && canRecover(session)) retry = true;
           else saveAutomation(account.id, { enabled: false });
           emit(session, 'error', `自动挂机中止：${error.message}`);
         }
@@ -2105,6 +2200,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
         loop.controller = null;
         loop.job = null;
         emit(session, 'info', '自动挂机结束');
+        if (retry && canRecover(session)) scheduleRecovery(session);
         if (credentialFailed) {
           saveAutomation(account.id, { enabled: false });
           emit(session, 'error', '服务器拒绝登录，凭证可能已失效。请在账号页重新采集后再开始挂机');
@@ -2156,11 +2252,14 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
     return {
       runVersion: RUN_VERSION,
       fleetMaintenance:{...(loop.fleetMaintenance??{rows:[],reason:'等待首次检查'}),enabled:loop.running&&!!session.client?.connected&&fleetMaintenanceEnabled(settingsView(session).settings)},
+      focus: session.client?.connected ? focusProgress(watchFocus(session.client), { settings: settingsView(session).settings, config: loadConfigSafe(), player: session.player, usage: displayUsage, records: usageFor(session).keyRecords(), now: Math.floor(rewardClock(session.client) / 1000) }) : [],
+      now: { activity: loop.running ? loop.activity ?? null : null, serverOffsetMs: session.client?.serverClockOffsetMs || 0, recent: loop.recent ?? [],
+        lines: session.client?.connected ? currentWork(watchFocus(session.client), { settings: settingsView(session).settings, config: loadConfigSafe(), mineReason: rewards?.status('chipMine')?.text, running: loop.running, now: Math.floor(rewardClock(session.client) / 1000) }) : [] },
       singleTasks: {pirate:session.pirateAdvance.view(), stages:session.stages?.view?.(), mutual:session.mutualAid?.view?.()},
       pirateAdvance: session.pirateAdvance.view(),
       controls: automationControlView(settingsView(session).settings).map(control=>{
         const aliases={'factory.produce':'startProduce','factory.cooperateNative':'nativeProduce','factory.gain':'collect','factory.speedUp':'speedUp','building.build':'build','building.upgrade':'upgrade','building.finish':'finishUpgrade','resident.enabled':'finishOrder','resident.reroll':'denyOrder','farm.enabled':'farm','radar.enabled':'联盟情报','treasure.enabled':'万吨巨轮','cityWar.enabled':'城战接续','forge.enabled':'装备锻造','antique.enabled':'藏品养成','dailies.claimTasks':'dailyRewards','dailies.claimDailyChest':'chests','dailies.claimWeeklyChest':'chests','dailies.claimGift':'gift','resident.rewards':'orderDaily','trials.paid':'trialPaidSweep','trials.ads':'trialAdSweep'};
-        const key=control.taskKey||aliases[control.key]||({'worldBoss.enabled':'worldBoss','gather.fishing':'autoFish','gather.upgradeFishing':'fishEnhance','gather.diving':'autoDive','gather.salvage':'autoSalvage','gather.upgradeDiving':'diveEnhance','gather.upgradeSalvage':'salvageEnhance','gather.floaters':'floaters','gather.antiqueFloaters':'antiqueFloaters','cargo.enabled':'cargo','building.collect':'collect','building.supply':'buildSupply','building.speedUp':'speedUp','gold.enabled':'paidGold'})[control.key]||control.key;
+        const key=control.taskKey||aliases[control.key]||({'worldBoss.enabled':'worldBoss','resourceField.enabled':'resourceField','chipMine.enabled':'chipMine','gather.fishing':'autoFish','gather.upgradeFishing':'fishEnhance','gather.diving':'autoDive','gather.salvage':'autoSalvage','gather.upgradeDiving':'diveEnhance','gather.upgradeSalvage':'salvageEnhance','gather.floaters':'floaters','gather.antiqueFloaters':'antiqueFloaters','cargo.enabled':'cargo','building.collect':'collect','building.supply':'buildSupply','building.speedUp':'speedUp','gold.enabled':'paidGold'})[control.key]||control.key;
         const recorded=loop.controlStatus?.get(key),observed=rewards?.status(key);
         let state=(observed?.checkedAt??0)>(recorded?.checkedAt??0)?observed:recorded||observed;
         if(state?.checkedAt && beijingDay(state.checkedAt*1000)!==displayUsage.day)state=null;
@@ -2211,6 +2310,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321 }) {
       }),
     close: () => {
       for (const session of sessions.values()) {
+        cancelRecovery(session);
         session.loop.controller?.abort();
         session.pirateAdvance.stop('控制台已关闭'); session.stages.stop('控制台已关闭'); session.mutualAid.stop('控制台已关闭'); for (const task of session.trials.values()) task.stop('控制台已关闭');
         session.client?.stop();

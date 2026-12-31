@@ -20,10 +20,10 @@ export const DEMAND_SOURCES = [
 export const DEFAULT_SETTINGS = {
   schedule: taskSettings(),
   eventActions: { compassThreshold: 10, compassDrawCount: 10 },
-  loop: { rounds: 0, everySeconds: 60, tasks: true, dailies: true, world: true, heroes: false },
+  loop: { rounds: 0, everySeconds: 60, tasks: true, dailies: true, world: true, heroes: false, autoReconnect: false },
   building: { enabled: true, collect: true, build: true, upgrade: true, finish: true, supply: false, disabledTypes: [], speedUp: true, keepBlueprints: 0, maxBuilds: 5, maxUpgrades: 2 },
-  factory: { enabled: true, gain: true, produce: true, cooperateNative: false, disabledTypes: [], keepStock: 50, demandFirst: true, demandPriority: DEMAND_SOURCES.map(([id]) => id), speedUpSources: [], speedUp: true, speedUpItems: [] },
-  farm: { enabled: false, harvest: true, autoPlant: true, customPlant: false, crops: [], speedUp: false },
+  factory: { enabled: true, gain: true, produce: true, cooperateNative: false, disabledTypes: [], keepStock: 50, demandFirst: true, merchantFirst: false, demandPriority: DEMAND_SOURCES.map(([id]) => id), speedUpSources: [], speedUp: true, speedUpItems: [] },
+  farm: { enabled: false, harvest: true, autoPlant: true, customPlant: false, crops: [], seedReserve: 0, seedReserveLast: [], speedUp: false },
   gather: { fishing: false, fishBook: false, floaters: false, antiqueFloaters: false, continueWhenFull: false, diving: false, keyOpen: false, salvage: false, upgradeFishing: false, upgradeDiving: false, upgradeSalvage: false, targetLevel: 2, fishingGoldReserve: 10000 },
   resident: { enabled: true, skipCrops: false, skipProduction: false, blockedMaterials: [], minExp: 0, minGold: 0, dailyCap: 0, rewards: true, reroll: false },
   cargo: { enabled: false, dailyLoadLimit: 0 },
@@ -42,11 +42,13 @@ export const DEFAULT_SETTINGS = {
   radar: { enabled:false, fleetIds:[], types:['pirate','collect','refugee','spy','fixed'], allowMaterials:false, minDurabilityPercent:80, petrolReserve:1000, dailyPetrolLimit:10000, checkEverySeconds:30 },
   pirateSweep: { type: '1' },
   pirateHunt: { fleetIds: [], types: [], maxLevel: 0, minDurabilityPercent: 80, petrolReserve: 0, fuelBudget: 10000, checkEverySeconds: 15 },
-  treasure: { enabled: false, autoJoin: true, follow: false, fleetIds: [], followNames: [], followPlayerIds: [], avoidPlayerIds: [],
+  chipMine: { enabled: false, qualities: ['PURPLE'], occupyEmpty: true, guildIds: [], attackOthers: false, lowMineFallback: false, recallBeforeWar: false, cargoAfterWar: false, maxPowerPercent: 100, attackIntervalMinutes: 5, dailyAttackLimit: 0, maxFleets: 1, fleetIds: [], petrolReserve: 1000 },
+  resourceField: { enabled: false, fleetIds: [], types: ['种子', '汽油', '公会科技点'], petrolReserve: 1000 },
+  treasure: { enabled: false, qualities: ['ORANGE'], autoJoin: true, follow: false, fleetIds: [], followNames: [], followPlayerIds: [], avoidPlayerIds: [],
     rewardItems: [], avoidNames: [], allowHostile: false, minDurabilityPercent: 80, petrolReserve: 0,
     maxProgress: 90, personalProgressLimit: 20, dailyDispatchLimit: 0, checkEverySeconds: 15, participationMode: 'untilFull', repeatAttack: true,
     autoRepair: true, maxRepairCost: 15000, dailyRepairPetrolLimit: 20000 },
-  cityWar: { enabled: false, fleetIds: [], targetMode: 'alliance', targetPriority: 'fewestAllied', cityRefs: [], autoRepair: true,
+  cityWar: { enabled: false, fleetIds: [], targetMode: 'alliance', targetPriority: 'fewestAllied', cityRefs: [], fleetCities: [], autoRepair: true,
     nativeCommissionLimit: -1, repairBelowPercent: 80, petrolReserve: 0, maxRepairCost: 15000, dailyPetrolLimit: 20000,
     dailyDispatchLimit: 10, reserveDuringWar: true, checkEverySeconds: 15 },
   forge: { decompose: false, decomposeQualities: [], enabled: false, buildingIds: [], recipeIds: [], universal: false, materialReserve: 0,
@@ -70,7 +72,7 @@ const constraints = {
   'building.disabledTypes': strings(), 'factory.disabledTypes': strings(), 'factory.keepStock': int(100000),
   'factory.demandPriority': { ...strings(12), values: DEMAND_SOURCES.map(([id]) => id) },
   'factory.speedUpSources': { ...strings(12), values: DEMAND_SOURCES.map(([id]) => id) },
-  'factory.speedUpItems': strings(), 'farm.crops': { kind: 'crops' }, 'gather.targetLevel': int(1000, 1), 'gather.fishingGoldReserve': int(),
+  'factory.speedUpItems': strings(), 'farm.crops': { kind: 'crops' }, 'farm.seedReserve': int(1000), 'farm.seedReserveLast': { kind: 'crops' }, 'gather.targetLevel': int(1000, 1), 'gather.fishingGoldReserve': int(),
   'resident.blockedMaterials': strings(), 'resident.minExp': int(), 'resident.minGold': int(), 'resident.dailyCap': int(),
   'pet.releaseQualities': { ...strings(4), values: ['BLUE','PURPLE','ORANGE','RED'] },
   'forge.decomposeQualities': { ...strings(5), values: ['GREEN','BLUE','PURPLE','ORANGE','RED'] },
@@ -84,6 +86,9 @@ const constraints = {
   'pirateSweep.type': {kind:'choice',values:['1','2','3']},
   'pirateHunt.fleetIds': strings(10), 'pirateHunt.types': strings(20), 'pirateHunt.maxLevel': int(1000),
   'pirateHunt.minDurabilityPercent': int(100), 'pirateHunt.petrolReserve': int(), 'pirateHunt.fuelBudget': int(), 'pirateHunt.checkEverySeconds': int(60, 5),
+  'treasure.qualities': { ...strings(2), values: ['ORANGE', 'PURPLE'] },
+  'chipMine.qualities': { ...strings(2), values: ['PURPLE', 'ORANGE'] }, 'chipMine.guildIds': strings(30), 'chipMine.maxPowerPercent': int(150, 1), 'chipMine.attackIntervalMinutes': int(1440), 'chipMine.dailyAttackLimit': int(30), 'chipMine.maxFleets': int(10, 1), 'chipMine.fleetIds': strings(10), 'chipMine.petrolReserve': int(),
+  'resourceField.fleetIds': strings(10), 'resourceField.types': { ...strings(3), values: ['种子', '汽油', '公会科技点'] }, 'resourceField.petrolReserve': int(),
   'treasure.fleetIds': strings(10), 'treasure.followNames': strings(30), 'treasure.followPlayerIds': strings(30),
   'treasure.rewardItems': strings(100), 'treasure.avoidNames': strings(30),
   'treasure.minDurabilityPercent': int(100), 'treasure.petrolReserve': int(), 'treasure.maxProgress': int(100, 1),
@@ -93,7 +98,7 @@ const constraints = {
   'treasure.maxRepairCost': int(10000000), 'treasure.dailyRepairPetrolLimit': int(100000000),
   'cityWar.fleetIds': strings(10), 'cityWar.targetMode': { kind: 'choice', values: ['alliance', 'selected'] },
   'cityWar.targetPriority': { kind: 'choice', values: ['fewestAllied', 'original'] },
-  'cityWar.cityRefs': strings(100), 'cityWar.nativeCommissionLimit': { kind: 'number', min: -1, max: 1000 },
+  'cityWar.fleetCities': strings(10), 'cityWar.cityRefs': strings(100), 'cityWar.nativeCommissionLimit': { kind: 'number', min: -1, max: 1000 },
   'cityWar.repairBelowPercent': int(100, 1), 'cityWar.petrolReserve': int(),
   'cityWar.maxRepairCost': int(10000000), 'cityWar.dailyPetrolLimit': int(100000000),
   'cityWar.dailyDispatchLimit': int(1000, 1), 'cityWar.checkEverySeconds': int(300, 5),
@@ -220,6 +225,11 @@ export function validateSettings(input, { partial = false, catalog = null } = {}
   if (output.farm.customPlant && !output.farm.crops.length) errors['farm.crops'] = '启用自定义种植前，请至少添加一种作物';
   if (output.pet.enabled && output.pet.breed && !output.pet.species.length) errors['pet.species'] = '启用自动培育前，请选择培育种类';
   if (output.treasure.enabled && !output.treasure.autoJoin && !output.treasure.follow) errors['treasure.autoJoin'] = '请至少开启自动参加或跟随指定玩家';
+  if (output.treasure.enabled && !output.treasure.qualities.length) errors['treasure.qualities'] = '请至少选择一种货轮';
+  if (output.chipMine.enabled && !output.chipMine.qualities.length) errors['chipMine.qualities'] = '请至少选择一种硅矿';
+  if (output.chipMine.enabled && !output.chipMine.occupyEmpty && !output.chipMine.guildIds.length && !output.chipMine.attackOthers) errors['chipMine.guildIds'] = '不占空位时，请至少选择一个可抢占的联盟';
+  if (output.chipMine.guildIds.some(value => !/^[1-9]\d{0,18}$/.test(value))) errors['chipMine.guildIds'] = '联盟编号无效，请从列表重新选择';
+  if (output.resourceField.enabled && !output.resourceField.types.length) errors['resourceField.types'] = '请至少选择一种资源田';
   if (output.treasure.enabled && !output.treasure.fleetIds.length) errors['treasure.fleetIds'] = '请明确选择参与巨轮的舰队，空名单不会派遣';
   if (output.treasure.follow && !output.treasure.followNames.length && !output.treasure.followPlayerIds.length && !errors['treasure.followNames'] && !errors['treasure.followPlayerIds']) errors['treasure.followNames'] = '开启跟随前，请添加玩家完整昵称或角色ID';
   for (const field of ['followNames', 'avoidNames']) if (output.treasure[field].some(value => value !== value.trim() || value.length > 40 || /[\r\n\u0000-\u001f]/.test(value))) errors['treasure.' + field] = '请输入不重复的完整昵称，每项不超过40字符，不含首尾空格或换行';
@@ -229,6 +239,7 @@ export function validateSettings(input, { partial = false, catalog = null } = {}
   if (output.cityWar.fleetIds.some(value => !/^[1-9]\d*远征船$/.test(value))) errors['cityWar.fleetIds'] = '请选择有效的远征舰队';
   if (output.cityWar.enabled && output.cityWar.targetMode === 'selected' && !output.cityWar.cityRefs.length) errors['cityWar.cityRefs'] = '指定目标模式至少选择一座城市';
   if (output.cityWar.cityRefs.some(value => !/^[1-9]\d{0,3}:[1-9]\d{0,5}$/.test(value))) errors['cityWar.cityRefs'] = '城市选项必须包含有效场景和城市编号';
+  if (output.cityWar.fleetCities.some(value => !/^[1-9]\d*远征船\|[1-9]\d{0,3}:[1-9]\d{0,5}$/.test(value)) || new Set(output.cityWar.fleetCities.map(value => value.split('|')[0])).size !== output.cityWar.fleetCities.length) errors['cityWar.fleetCities'] = '每支舰队只能指定一座有效城市';
   if (output.forge.enabled && !output.forge.buildingIds.length) errors['forge.buildingIds'] = '请选择装备锻造工厂';
   if (output.forge.enabled && !output.forge.recipeIds.length) errors['forge.recipeIds'] = '请选择至少一种锻造配方';
   if (output.forge.recipeIds.some(value => !/^[1-9]\d{0,8}$/.test(value))) errors['forge.recipeIds'] = '请选择有效的锻造配方';
@@ -239,7 +250,7 @@ export function validateSettings(input, { partial = false, catalog = null } = {}
       'heroes.heroIds': 'heroes', 'pet.species': 'petSpecies',
       'treasure.fleetIds': 'expeditionFleets', 'treasure.rewardItems': 'materials',
       'cityWar.fleetIds': 'expeditionFleets', 'cityWar.cityRefs': 'cityTargets',
-      'radar.fleetIds':'expeditionFleets','worldBoss.fleetIds':'expeditionFleets',
+      'radar.fleetIds':'expeditionFleets','worldBoss.fleetIds':'expeditionFleets','resourceField.fleetIds':'expeditionFleets','chipMine.fleetIds':'expeditionFleets',
       'pirateHunt.fleetIds': 'expeditionFleets', 'pirateHunt.types': 'pirateTypes',
       'forge.buildingIds': 'forgeBuildings', 'forge.recipeIds': 'forgeRecipes',
     })) {
@@ -247,7 +258,10 @@ export function validateSettings(input, { partial = false, catalog = null } = {}
       const allowed = new Set((catalog[collection] ?? []).map(v => String(v.value)));
       if (output[group][key].some(v => !allowed.has(v))) errors[name] = '包含当前游戏配置中不存在的选项，请重新选择';
     }
+    const cities = new Set((catalog.cityTargets ?? []).map(v => v.value));
+    if (output.cityWar.fleetCities.some(v => !cities.has(v.split('|')[1]))) errors['cityWar.fleetCities'] = '包含当前游戏配置中不存在的城市，请重新选择';
     const crops = new Set((catalog.crops ?? []).map(v => v.value));
+    if (output.farm.seedReserveLast.some(v => !crops.has(v.id))) errors['farm.seedReserveLast'] = '包含当前游戏中不存在的作物';
     if (output.farm.crops.some(v => !crops.has(v.id))) errors['farm.crops'] = '包含当前游戏中不存在的作物';
   }
   if (Object.keys(errors).length) throw new SettingsError(errors);
@@ -280,6 +294,9 @@ export function settingsCatalog(config) {
     cityTargets: Object.entries(config?.tables ?? {}).filter(([name]) => /^\d+_CityCfg$/.test(name)).flatMap(([name, table]) => (table.data ?? []).map(row => option(name.split('_')[0] + ':' + row.id, '场景' + name.split('_')[0] + ' · ' + row.name + '（' + row.id + '）'))),
     forgeBuildings: rows('BuildingUnlockCfg').filter(r => r.buildingType === '装备厂').map(r => option(r.buildingId, r.buildingId)),
     equipQualities: [['GREEN','绿色'],['BLUE','蓝色'],['PURPLE','紫色'],['ORANGE','橙色'],['RED','红色']].map(([v,n])=>option(v,n)),
+    treasureQualities: [['ORANGE','万吨货轮'],['PURPLE','中型货轮']].map(([v,n])=>option(v,n)),
+    chipMineQualities: [['PURPLE','中等硅矿'],['ORANGE','高等硅矿']].map(([v,n])=>option(v,n)),
+    resourceFieldTypes: [['种子','种子'],['汽油','汽油'],['公会科技点','科技点']].map(([v,n])=>option(v,n)),
     petQualities: [['BLUE','蓝色'],['PURPLE','紫色'],['ORANGE','橙色'],['RED','红色']].map(([v,n])=>option(v,n)),
     antiqueQualities: [['BLUE','蓝色'],['PURPLE','紫色'],['ORANGE','橙色'],['RED','红色']].map(([v,n])=>option(v,n)),
     forgeRecipes: rows('BuildingEquipMakeCfg').map(r => option(r.makeId, r.type + ' · ' + (r.costItem ?? []).map(([id, num]) => (config?.materialName?.(id) || id) + '×' + num).join('、') + ' · 赛季' + r.season + '起')),
@@ -329,21 +346,25 @@ export function importAutomationSettings(document, options) {
   if (!plain(document) || ![SETTINGS_FORMAT, LEGACY_SETTINGS_FORMAT].includes(document.format) || document.version !== 1 || Object.keys(document).some(k => !['format', 'version', 'settings'].includes(k))) throw new SettingsError({ import: '请选择本工具导出的配置文件（版本 1），文件不能包含账号或凭据' });
   // 原版本1导出没有巨轮分组，只补新增默认值；既有分组仍严格校验。
   const input = plain(document.settings) ? { ...document.settings } : document.settings;
-  if (plain(input)) for (const group of ['treasure', 'cityWar', 'forge', 'antique', 'trials', 'pirateHunt', 'radar','worldBoss','pirateSweep','eventActions','ads']) if (!Object.hasOwn(input, group)) input[group] = copy(DEFAULT_SETTINGS[group]);
+  if (plain(input)) for (const group of ['treasure', 'cityWar', 'forge', 'antique', 'trials', 'pirateHunt', 'radar','worldBoss','resourceField','chipMine','pirateSweep','eventActions','ads']) if (!Object.hasOwn(input, group)) input[group] = copy(DEFAULT_SETTINGS[group]);
   if (plain(input?.antique)) input.antique = { ...DEFAULT_SETTINGS.antique, ...input.antique };
   if (plain(input?.treasure)) {
     input.treasure = { ...input.treasure };
-    for (const key of ['avoidPlayerIds', 'participationMode', 'repeatAttack', 'autoRepair', 'maxRepairCost', 'dailyRepairPetrolLimit', 'personalProgressLimit']) {
+    for (const key of ['qualities', 'avoidPlayerIds', 'participationMode', 'repeatAttack', 'autoRepair', 'maxRepairCost', 'dailyRepairPetrolLimit', 'personalProgressLimit']) {
       if (!Object.hasOwn(input.treasure, key)) input.treasure[key] = copy(DEFAULT_SETTINGS.treasure[key]);
     }
   }
   if (plain(input?.cityWar) && !Object.hasOwn(input.cityWar, 'targetPriority')) input.cityWar = { ...input.cityWar, targetPriority: DEFAULT_SETTINGS.cityWar.targetPriority };
   if (plain(input?.cityWar) && !Object.hasOwn(input.cityWar, 'nativeCommissionLimit')) input.cityWar = { ...input.cityWar, nativeCommissionLimit: DEFAULT_SETTINGS.cityWar.nativeCommissionLimit };
+  if (plain(input?.cityWar)) input.cityWar = { fleetCities: [], ...input.cityWar };
+  if (plain(input?.loop)) input.loop = { autoReconnect: false, ...input.loop };
   if (plain(input?.schedule) && !Object.hasOwn(input.schedule, 'worldOnlineRewards')) input.schedule = { ...input.schedule, worldOnlineRewards: false };
   if (plain(input?.schedule)) input.schedule = { ...taskSettings(), ...input.schedule };
   if (plain(input?.events)) input.events = {otherOption:1,...input.events};
   if (plain(input?.pet)) input.pet={release:false,releaseQualities:[],...input.pet};
   if (plain(input?.forge)) input.forge={decompose:false,decomposeQualities:[],...input.forge};
+  if (plain(input?.factory)) input.factory={merchantFirst:false,...input.factory};
+  if (plain(input?.farm)) input.farm={seedReserve:0,seedReserveLast:[],...input.farm};
   if (plain(input?.gather)) input.gather = { fishBook:false, antiqueFloaters: false, ...input.gather };
   return validateSettings(input, options);
 }

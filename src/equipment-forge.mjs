@@ -3,7 +3,7 @@ import { cleanupAfterClaim } from './claim-cleanup.mjs';
 import { exactAutomationId } from './automation-policy.mjs';
 import { displayMaterial } from './config.mjs';
 import { reconcileGold, reserveGold, rejectGold, cancelUnsentGold } from './gold-reservations.mjs';
-import { beginOrderMaterialSpend, cancelOrderMaterialSpend, confirmOrderMaterialSpends } from './order-reservations.mjs';
+import { beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend, confirmOrderMaterialSpends } from './order-reservations.mjs';
 
 const rows = (config, name) => config?.tables?.[name]?.data ?? [];
 const integer = (value, min = 0) => Number.isSafeInteger(value) && value >= min;
@@ -254,6 +254,7 @@ export async function runEquipmentForge(client, protocol, config, player, { getS
           entry = { step, ok: false, status: 'rejected', error: error.message };
         } else entry = { step, ok: false, status: 'unknown', error: '锻造结果未知，保留预算：' + error.message };
       }
+      if (entry.status === 'confirmed') acknowledgeOrderMaterialSpend(materialReservation);
       report(entry);
       if (entry.status !== 'rejected') for (const cost of step.costs) balances.set(cost.id, (balances.get(cost.id) ?? 0) - cost.num);
       if (entry.status === 'unknown') break;

@@ -16,6 +16,7 @@ const serverNow = client => Math.floor((Date.now() + (client.serverClockOffsetMs
 const dayNumber = seconds => Math.floor((seconds + 28800) / 86400);
 const fleetNumber = id => /^([1-9]\d*)远征船$/.exec(id ?? '')?.[1];
 const fleetName = id => '远征舰队 ' + (fleetNumber(id) ?? '?') + ' 队';
+const DEFAULT_QUALITIES = ['ORANGE'];
 const requestName = 'TreasureLootSendFleetsRequest';
 const inFlight = new WeakSet();
 
@@ -115,16 +116,18 @@ export async function readTreasureLoot(client, protocol, config, player, { targe
     treasureLootUid: fleet.treasureLootUid, curGridIdx: fleet.curGridIdx,
     ownerPlayerId: fleet.owner ? exactAutomationId(fleet.owner.playerId) : null }));
   snapshot.allUids = list.treasure.filter(target => integer(target.uid, 1, 2147483647)).map(target => target.uid);
-  const orange = protocol.Color?.ORANGE;
-  if (!integer(orange, 1) || !rows(config, 'TreasureLootCfg').some(row => row.quality === 'ORANGE')) {
-    snapshot.reason = '当前协议或配置无法确认万吨货轮类型'; return snapshot;
+  const kinds = new Map();
+  for (const quality of preferences?.qualities ?? DEFAULT_QUALITIES) {
+    const color = protocol.Color?.[quality], row = rows(config, 'TreasureLootCfg').find(item => item.quality === quality);
+    if (!integer(color, 1) || !row) { snapshot.reason = '当前协议或配置无法确认' + (quality === 'ORANGE' ? '万吨' : '中型') + '货轮类型'; return snapshot; }
+    kinds.set(color, row.name || '货轮');
   }
   const seen = new Set(), duplicates = new Set();
   for (const uid of snapshot.allUids) { if (seen.has(uid)) duplicates.add(uid); seen.add(uid); }
   // 同名响应不含请求uid，逐艘查询，避免并发串配参与者。
   for (const target of list.treasure) {
-    if (target.color !== orange || (targetUid !== null && target.uid !== targetUid)) continue;
-    const item = { uid: target.uid, color: target.color, ownerGuildIdx: target.ownerGuildIdx, progress: target.progress,
+    if (!kinds.has(target.color) || (targetUid !== null && target.uid !== targetUid)) continue;
+    const item = { uid: target.uid, color: target.color, name: kinds.get(target.color), ownerGuildIdx: target.ownerGuildIdx, progress: target.progress,
       ownerFleetNum: target.ownerFleetNum,gridIdx:target.gridIdx,
       reward: Array.isArray(target.reward?.asset) ? target.reward.asset.map(asset => ({ id: asset?.id, num: exactQuantity(asset?.num) })) : null,
       defenders: [], rank: [], fighters: [], personalProgress: null, reason: '' };
@@ -233,13 +236,13 @@ export function planTreasureLoot(snapshot, config, settings, { usage = { counter
     if (!reason && p.rewardItems.length && !target.reward.some(asset => p.rewardItems.includes(asset.id))) reason = '奖励不在所选范围';
     if (!reason && !follow && (p.follow || !p.autoJoin)) reason = '未匹配指定跟随玩家的已出发舰队或当前守军，等待目标，不参加其他货轮';
     const reward = (target.reward ?? []).slice(0, 3).map(asset => displayMaterial(config, asset.id)).join('、');
-    const label = `万吨货轮（${reward || '奖励未确认'}，进度 ${target.progress ?? '?'}%）`;
+    const label = `${target.name ?? '万吨货轮'}（${reward || '奖励未确认'}，进度 ${target.progress ?? '?'}%）`;
     plan.targets.push({ label, reason, followName: follow?.name ?? null,followPhase:follow?.phase??null, personalProgress: target.personalProgress, personalProgressLimit: p.personalProgressLimit });
     if (reason) plan.notes.push(label + '：' + reason);
     else candidates.push({ target, follow, label });
   }
-  candidates.sort((a, b) => (a.follow?.priority ?? Infinity) - (b.follow?.priority ?? Infinity) || a.target.progress - b.target.progress || a.target.uid - b.target.uid);
-  if (!snapshot.targets.length) plan.notes.push('当前没有可读取的万吨货轮');
+  candidates.sort((a, b) => b.target.color - a.target.color || (a.follow?.priority ?? Infinity) - (b.follow?.priority ?? Infinity) || a.target.progress - b.target.progress || a.target.uid - b.target.uid);
+  if (!snapshot.targets.length) plan.notes.push(p.qualities?.includes('PURPLE') ? '当前没有所选类型的货轮' : '当前没有可读取的万吨货轮');
   if (rewardBlocked) return plan;
   let fuel = snapshot.fuel - pendingFuel;
   if (!integer(pendingFuel)) { plan.notes.push('未确认派遣的汽油记录异常，停止派遣'); return plan; }
@@ -284,7 +287,7 @@ export function planTreasureLoot(snapshot, config, settings, { usage = { counter
         worldId: snapshot.worldId, beforeDurability: fleet.durability, mode: follow ? 'follow' : 'auto',
         followName: follow?.name ?? null, followPlayerId: follow?.playerId ?? null,followPhase:follow?.phase??null,followDepartedAt:follow?.departedAt??null,followSeenAt:follow?.seenAt??null,
         uniqueKey: treasureRepairKey(snapshot.worldId, buildingId), costs: [{ id: '汽油', num: cost }],
-        label: `${fleetName(buildingId)}普通维修至满耐久，完成后重新检查万吨货轮` });
+        label: `${fleetName(buildingId)}普通维修至满耐久，完成后重新检查${target.name ?? '万吨货轮'}` });
       fuel -= cost + snapshot.fuelPerFleet; repairPetrol += cost; count++;
       continue;
     }
@@ -326,7 +329,7 @@ export async function runTreasureLoot(client, protocol, config, player, { getSet
     const snapshot = await readTreasureLoot(client, protocol, config, player, { preferences: getSettings().treasure });
     if (integer(petrolCeiling)) snapshot.fuel = Math.min(snapshot.fuel, petrolCeiling);
     reconcileKeys(snapshot, ledger, getSettings().treasure);
-    const pendingFuel = () => { const counters = ledger.pendingCounters?.() ?? {}; return (counters.treasurePetrol ?? 0) + (counters.cityWarPetrol ?? 0) + (counters.piratePetrol ?? 0) + (counters.radarPetrol ?? 0) + (counters.worldBossPetrol ?? 0); };
+    const pendingFuel = () => { const counters = ledger.pendingCounters?.() ?? {}; return (counters.treasurePetrol ?? 0) + (counters.cityWarPetrol ?? 0) + (counters.piratePetrol ?? 0) + (counters.radarPetrol ?? 0) + (counters.worldBossPetrol ?? 0) + (counters.resourceFieldPetrol ?? 0) + (counters.chipMinePetrol ?? 0); };
     const plan = planTreasureLoot(snapshot, config, getSettings(), { usage: ledger.snapshot(), keys: ledger.keyRecords(), pendingFuel: pendingFuel(), reservedFleetIds });
     onNotes?.(plan.notes);
     let remainingFuel = snapshot.fuel;

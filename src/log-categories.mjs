@@ -12,6 +12,7 @@ export function classifyLog(message, extra = {}) {
   const text = String(extra?.request ?? '') + ' ' + String(message);
   if (/海商王|走商|商会币|商船从港口|Trade(?:Move|Buy|Sell)/.test(text)) return 'merchant';
   if (/联盟情报|雷达|Radar/.test(text)) return 'radar';
+  if (/资源田|ResField|硅矿|采矿|ChipMine/.test(text)) return 'fleet';
   if (/海盗|Pirate/.test(text)) return 'pirate';
   if (/世界[Bb]oss|WorldBoss/.test(text)) return 'boss';
   if (/锻造|MakeEquip/.test(text)) return 'forge';
@@ -19,7 +20,7 @@ export function classifyLog(message, extra = {}) {
   if (/礼包码|礼包兑换|GiftCode/.test(text)) return 'codes';
   if (/周订单|WeekOrder/.test(text)) return 'orders';
   if (/钓鱼|潜水|拾荒|打捞|漂浮物/.test(text)) return 'gather';
-  if (/万吨|巨轮|TreasureLoot/.test(text)) return 'treasure';
+  if (/万吨|巨轮|TreasureLoot|货轮（/.test(text)) return 'treasure';
   if (/城战|联盟|Guild|WorldOnline|MoveFleetsToCity/.test(text)) return 'alliance';
   if (/试炼|TrialRaid/.test(text)) return 'trials';
   if (/主线推关|ChallengeStage|主线.*(胜利|战败)/.test(text)) return 'stages';

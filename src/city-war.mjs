@@ -15,6 +15,8 @@ const active = new WeakSet();
 const rejected = new WeakMap();
 const nativeRejected = new WeakMap();
 const keyOf = (world, id) => 'cityWar:' + world + ':' + fleetNo(id);
+// 按舰队指定的城市，保存为“舰队|场景:城市”。
+export const assignedCity = (p, id) => (p?.fleetCities ?? []).find(row => row.startsWith(id + '|'))?.split('|')[1] ?? null;
 export const cityWarEnabled = settings => settings?.cityWar?.enabled === true;
 
 function quantity(value) {
@@ -135,12 +137,14 @@ export async function readCityWar(client, protocol, config, player, preferences,
 // 原生委任策略：-1 沿用服务器 VIP 额度；0 关闭所选舰队的原生委任；N>0 让原生先用 N 次
 // （不超过 VIP 额度），达到后关闭开关并由工具接续。
 function nativeState(fleet, snapshot, p) {
-  const mode = p?.nativeCommissionLimit ?? -1;
+  // 原生委任不能指定城市，所以指定了城市的舰队一律停用委任，由工具派出。
+  const mode = assignedCity(p, fleet?.buildingId) ? 0 : p?.nativeCommissionLimit ?? -1;
   if (mode === 0) return { mode, target: 0, close: true, off: fleet?.autoFight?.isOn === true };
   if (mode === -1) {
     if (!fleet?.autoFight || !integer(fleet.autoFight.todayTimes)) return { mode, reason: '无法确认今日原生委任次数' };
     if (!integer(snapshot.nativeLimit, 1)) return { mode, reason: snapshot.nativeLimit === 0 ? '原生舰队委任尚未解锁' : '无法确认账号委任额度' };
-    if (fleet.autoFight.todayTimes < snapshot.nativeLimit) return { mode, target: snapshot.nativeLimit, reason: '原生委任尚余 ' + (snapshot.nativeLimit - fleet.autoFight.todayTimes) + ' 次，暂不接续' };
+    // 委任已在游戏里关闭时不会再有原生出战，不等额度，直接接续。
+    if (fleet.autoFight.todayTimes < snapshot.nativeLimit && fleet.autoFight.isOn !== false) return { mode, target: snapshot.nativeLimit, reason: '原生委任尚余 ' + (snapshot.nativeLimit - fleet.autoFight.todayTimes) + ' 次，暂不接续' };
     return { mode, target: snapshot.nativeLimit, close: false, off: false };
   }
   if (!integer(snapshot.nativeLimit, 0)) return { mode, reason: '无法确认账号委任额度' };
@@ -169,7 +173,7 @@ function fleetGate(fleet, snapshot, p) {
 export function cityWarReservedFleets(snapshot, settings, now = snapshot?.now) {
   const p = settings?.cityWar;
   if (!p?.enabled || !p.reserveDuringWar || snapshot?.reason || !(snapshot?.startTime <= now && now < snapshot.endTime)) return [];
-  const valid = (snapshot.targets ?? []).some(target => p.targetMode === 'alliance' || p.cityRefs.includes(target.ref));
+  const valid = (snapshot.targets ?? []).some(target => p.targetMode === 'alliance' || p.cityRefs.includes(target.ref) || p.fleetIds.some(id => assignedCity(p, id) === target.ref));
   return valid ? [...p.fleetIds] : [];
 }
 
@@ -185,7 +189,7 @@ export function planCityWar(snapshot, settings, { usage = { counters: {} }, keys
   for (const id of p.fleetIds) {
     const fleet = snapshot.fleets.find(row => row.buildingId === id), native = fleet ? nativeState(fleet, snapshot, p) : null;
     plan.fleets.push({ name: nameOf(id), state: fleet ? stateName(fleet) : '未取得', used: fleet?.autoFight?.todayTimes ?? null,
-      limit: snapshot.nativeLimit, nativeMode: p.nativeCommissionLimit, nativeTarget: native?.target ?? null,
+      limit: snapshot.nativeLimit, nativeMode: native?.mode ?? p.nativeCommissionLimit, nativeTarget: native?.target ?? null,
       durability: fleet?.durability, maxDura: fleet?.maxDura, reason: fleet ? fleetGate(fleet, snapshot, p) : '未取得舰队状态' });
   }
   if (!p.enabled) plan.notes.push('城战接续未开启');
@@ -220,7 +224,9 @@ export function planCityWar(snapshot, settings, { usage = { counters: {} }, keys
     return ta - tb || a.petrol - b.petrol || originalOrder(a, b);
   };
   candidates.sort(order);
-  if (!candidates.length) { plan.notes.push('没有符合选择的本联盟有效宣战目标'); return plan; }
+  // 指定城市优先于目标来源和选城规则；那座城今天没有宣战或已打下时，这支舰队改为自动选择。
+  const assignedTarget = id => snapshot.targets.find(row => row.ref === assignedCity(p, id)) ?? null;
+  if (!candidates.length && !p.fleetIds.some(assignedTarget)) { plan.notes.push('没有符合选择的本联盟有效宣战目标'); return plan; }
   plan.reservedFleetIds.push(...cityWarReservedFleets(snapshot, settings));
   plan.reservedFleetIds = [...new Set(plan.reservedFleetIds)];
   if (!integer(snapshot.fuel) || !integer(pendingPetrol)) { plan.notes.push('无法确认汽油及未决预算'); return plan; }
@@ -239,7 +245,11 @@ export function planCityWar(snapshot, settings, { usage = { counters: {} }, keys
     if (!reason && dispatches >= p.dailyDispatchLimit) reason = '已达今日工具接续出征上限';
     if (reason) { view.reason = reason; plan.notes.push(view.name + '：' + reason); continue; }
     candidates.sort(order);
-    const target = candidates.find(row => row.id !== fleet.cityId);
+    const own = assignedTarget(id);
+    if (assignedCity(p, id) && !own) plan.notes.push(view.name + '：指定的城市当前没有本联盟的有效宣战，改为自动选择');
+    const choices = own ? [own] : candidates;
+    if (!choices.length) { plan.notes.push(view.name + '：没有可自动选择的宣战目标'); continue; }
+    const target = choices.find(row => row.id !== fleet.cityId);
     if (!target) { plan.notes.push(view.name + '：已在所选目标城市'); continue; }
     if (!integer(snapshot.attackDura, 1)) { plan.notes.push(view.name + '：无法确认城战耐久消耗'); continue; }
     const needsRepair = fleet.durability < Math.max(Math.ceil(fleet.maxDura * p.repairBelowPercent / 100), integer(snapshot.attackDura, 1) ? snapshot.attackDura : 1);
@@ -257,7 +267,7 @@ export function planCityWar(snapshot, settings, { usage = { counters: {} }, keys
     plan.actions.push({ kind, request, body, buildingId: id, cityId: target.id, cost,
       uniqueKey: keyOf(snapshot.worldId, id), beforeDurability: fleet.durability,
       label: view.name + (kind === 'cityRepair' ? '维修后继续城战' : '接续进攻' + target.name), costs: [{ id: '汽油', num: cost }] });
-    fuel -= cost; spent += cost; if (kind === 'cityDispatch') { dispatches++; assigned.set(target.id, assigned.get(target.id) + 1); }
+    fuel -= cost; spent += cost; if (kind === 'cityDispatch') { dispatches++; assigned.set(target.id, (assigned.get(target.id) ?? 0) + 1); }
   }
   return plan;
 }
@@ -288,7 +298,7 @@ export async function runCityWar(client, protocol, config, player, { getSettings
     let snapshot = await read();
     snapshot.attackDura = rows(config, 'WorldParamCfg').find(row => row.paramName === '攻城战消耗耐久')?.paramValue;
     reconcile(snapshot, ledger);
-    const pending = () => { const p = ledger.pendingCounters(); return (p.cityWarPetrol ?? 0) + (p.treasurePetrol ?? 0) + (p.piratePetrol ?? 0) + (p.radarPetrol ?? 0) + (p.worldBossPetrol ?? 0); };
+    const pending = () => { const p = ledger.pendingCounters(); return (p.cityWarPetrol ?? 0) + (p.treasurePetrol ?? 0) + (p.piratePetrol ?? 0) + (p.radarPetrol ?? 0) + (p.worldBossPetrol ?? 0) + (p.resourceFieldPetrol ?? 0) + (p.chipMinePetrol ?? 0); };
     const settings = getSettings();
     let plan = planCityWar(snapshot, settings, { usage: ledger.snapshot(), keys: ledger.keyRecords(), pendingPetrol: pending() });
     if (plan.nativeOffFleetIds.length) {
@@ -341,7 +351,7 @@ export async function runCityWar(client, protocol, config, player, { getSettings
       const currentVip = rows(config, 'VipLevelCfg').find(row => row.level === player.vip?.vipLevel);
       const currentLimit = currentVip?.effects?.find(row => row[0] === '每日城战委任次数')?.[1];
       // 只有沿用 VIP 额度的模式需要核对额度；0/N 模式按设置接管，不因缺少 VIP 行被拦住。
-      const limitChanged = (settings.cityWar.nativeCommissionLimit ?? -1) < 0 && currentLimit !== fresh.nativeLimit;
+      const limitChanged = (settings.cityWar.nativeCommissionLimit ?? -1) < 0 && !assignedCity(settings.cityWar, step.buildingId) && currentLimit !== fresh.nativeLimit;
       if (limitChanged || exactAutomationId(player.worldId) !== fresh.worldId ||
           nowOf(client) < fresh.startTime || nowOf(client) >= fresh.endTime) continue;
       const failure = rejected.get(client)?.get(step.uniqueKey);

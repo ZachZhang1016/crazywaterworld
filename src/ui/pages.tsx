@@ -31,6 +31,12 @@ export function giftCodesPage() {
 
 export function overviewPage() {
   return renderToStaticMarkup(<div className="grid gap-3">
+    <Panel title="现在在做什么" help="显示挂机当前阶段、舰队、工厂和农田的状态，以及最近完成的动作。只读展示，不额外连接游戏。">
+      <div id="current-work" className="current-work"><p className="dim">连接账号并开始挂机后显示</p></div>
+    </Panel>
+    <Panel title="重点进度" help="整理挂机已经读到的数据，随挂机检查更新，不额外连接游戏。预计时间按当前舰队、路程和今晚城战推算，舰队被打走或调动后会变。">
+      <div id="focus-progress" className="focus-progress" aria-live="off"><p className="dim">连接账号并开始挂机后显示</p></div>
+    </Panel>
     <Panel title="运行概览" help="按功能分别查看当前进度与当前条件。这里只读展示；开关仍在挂机页设置。">
       <div className="bar overview-task-filter"><Input id="overview-task-search" type="search" aria-label="查找运行状态" placeholder="功能名称或状态" /><label htmlFor="overview-task-filter">显示</label><select id="overview-task-filter" defaultValue="enabled"><option value="enabled">已开启</option><option value="issues">异常 / 受总控限制</option><option value="all">全部项目</option></select></div>
       <p id="overview-task-summary" className="dim" role="status">等待读取运行状态</p>

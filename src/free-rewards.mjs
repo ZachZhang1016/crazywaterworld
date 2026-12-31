@@ -1,7 +1,7 @@
 import { normalize } from './worlds.mjs';
 import { displayMaterial } from './config.mjs';
 import { toNumber } from './client.mjs';
-import { beginOrderMaterialSpend, cancelOrderMaterialSpend } from './order-reservations.mjs';
+import { beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend } from './order-reservations.mjs';
 import { defaultCompassSpinCount } from './automation.mjs';
 
 export const festivalRewardKeys = ['festivalSign', 'festivalActive', 'festivalGifts', 'snowballFree', 'compassSpin'];
@@ -277,6 +277,7 @@ const weeklyHandlers = {
       const spend = beginOrderMaterialSpend(player, costs, '周订单提交');
       try {
         const reply = await client.request('FinishWeekOrderRequest', {}, 'FinishWeekOrderResponse');
+        acknowledgeOrderMaterialSpend(spend);
         report({ label: '周订单提交 · 第 ' + reply.randomRwdId + ' 档奖励', ok: true });
       } catch (error) {
         // Only a definite rejection releases the debit. A timeout may have consumed the materials.

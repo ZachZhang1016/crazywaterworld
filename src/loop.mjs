@@ -4,6 +4,9 @@ import { claimComicDrama, claimTournamentDaily, openSeasonChests } from './side-
 import { merchantActivity } from './merchant-activity.mjs';
 import {runPirateSweeps} from './pirate-sweeps.mjs';
 import {claimGuildTitleReward} from './guild-title-rewards.mjs';
+import {runResourceFields} from './resource-field-auto.mjs';
+import { serviceHomeWorkshop } from './home-workshop.mjs';
+import { runChipMines } from './chip-mine-auto.mjs';
 import {runWorldBoss,claimWorldBossDamage} from './world-boss.mjs';
 import { claimOpenRank, claimFestivalActive, claimReportRewards, claimLeagueCollect, claimLeaguePass, claimWeekSupply } from './missing-rewards.mjs';
 import { dispatchOrder, reserveDispatch, dispatchReservationReason, bridgeFleetReservations, legacyFleetReservationReason } from './fleet-availability.mjs';
@@ -103,9 +106,12 @@ export async function runLoop(client, protocol, {
   onRound,
   onStep,
   onMaintenance,
+  onActivity,
 } = {}) {
   if (!allowMutate) throw new Error('循环会持续改变账号状态，需要 --yes');
   const rejected = { tasks: new Set(), world: new Set() };
+  // 只供总览显示当前阶段，不参与调度。
+  const doing = (text, until = null) => onActivity?.({ text, until, at: Date.now() });
   const history = [];
   const rewards = isEnabled ? rewardSchedule(client) : null;
   bridgeFleetReservations(client, getSettings, usageLedger, exactAutomationId(player?.worldId));
@@ -120,6 +126,8 @@ export async function runLoop(client, protocol, {
   let treasureAt = 0;
   let lastTreasureNotes = '';
   let radarAt=0;
+  let chipMineAt=0,lastChipMineNotes='',chipMinePreference=null;
+  let resourceFieldAt=0,lastResourceFieldNotes='',resourceFieldPreference=null;
   let cityWarAt = 0, forgeAt = 0, antiqueAt = 0, lastCityWarNotes = '', lastForgeNotes = '', lastAntiqueNotes = '';
   let cityWarState = null, cityWarPreference = null, forgePreference = null, antiquePreference = null, cityFuelCeiling = null;
   // rounds <= 0 表示一直跑，靠 stop.aborted（Ctrl-C 或网页停止按钮）退出。
@@ -139,6 +147,7 @@ export async function runLoop(client, protocol, {
   // 出发推送只唤醒现有调度，不在消息回调中并发发协议或绕过舰队优先级。
   async function waitWithFollow(ms,signal){
     if(followPending||maintenancePending){followPending=false;maintenancePending=false;return true;}
+    doing('等待下一次检查',Date.now()+ms);
     const controller=new AbortController(),abort=()=>controller.abort(signal?.reason);
     if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
     let wake;const changed=new Promise(resolve=>{wake=()=>resolve(true);followWake=wake;});
@@ -208,7 +217,7 @@ export async function runLoop(client, protocol, {
       beforeStep: guard.before, afterStep: guard.after, cancelStep: guard.cancel };
     function phaseFailure(phase, title, error) {
       if (!client.connected) throw error;
-      const entry = { title,taskKey:({'万吨巨轮检查':'万吨巨轮','城战接续检查':'城战接续','装备锻造检查':'装备锻造','联盟情报':'联盟情报','世界Boss首战':'worldBoss','钓具养成':'fishEnhance','自动钓鱼':'autoFish','贸易港':'cargo'})[title], ok: false, ...(error.code === 'AUTOMATION_SKIP' ? { skipped: true, reason: error.message } : {}), error: error.message };
+      const entry = { title,taskKey:({'万吨巨轮检查':'万吨巨轮','城战接续检查':'城战接续','装备锻造检查':'装备锻造','联盟情报':'联盟情报','世界Boss首战':'worldBoss','资源田补占':'resourceField','自动采矿':'chipMine','钓具养成':'fishEnhance','自动钓鱼':'autoFish','贸易港':'cargo'})[title], ok: false, ...(error.code === 'AUTOMATION_SKIP' ? { skipped: true, reason: error.message } : {}), error: error.message };
       summary[phase].results.push(entry);
       stepLog(phase)(entry);
     }
@@ -231,6 +240,8 @@ export async function runLoop(client, protocol, {
         if (task === (getSettings()?.treasure.follow?'follow':'treasure')) await checkTreasure();
         if (task === 'worldBoss'&&getSettings()?.worldBoss.enabled) await checkBoss();
       }
+      await checkResourceFields();
+      await checkChipMines();
     }
     async function checkMaintenance(){
       if(stop.aborted||!fleetMaintenanceEnabled(getSettings())){watchFleetMaintenance(client).hold([]);onMaintenance?.({enabled:false,rows:[],reason:'现有自动维修未开启'});return;}
@@ -247,11 +258,49 @@ export async function runLoop(client, protocol, {
       catch(error){phaseFailure('world','世界Boss首战',error);}
       finally{rewards?.defer('worldBoss',rewards.now()+Math.ceil(getEveryMs()/1000));}
     }
+    async function checkResourceFields(){
+      const preference=getSettings()?.resourceField;
+      if(stop.aborted||!preference?.enabled||Date.now()<resourceFieldAt&&resourceFieldPreference===preference)return;
+      resourceFieldPreference=preference;let wait=60;
+      const reserved=()=>cityWarReservedFleets(cityWarState,getSettings(),(Date.now()+(client.serverClockOffsetMs||0))/1000);
+      try{
+        doing('检查资源田');
+        const state=await runResourceFields(client,config,player,{getSettings,ledger:usageLedger,enabled:()=>!stop.aborted&&client.connected,reservedFleetIds:reserved,
+          canUseFleet:id=>!dispatchReservationReason(client,getSettings(),'resourceField',id)&&!reserved().includes(id),
+          report:entry=>{summary.world.planned++;summary.world.results.push(entry);stepLog('world')({...entry,title:entry.label,taskKey:'resourceField'});}});
+        if(state?.rejected||/已占满|暂无符合/.test(state?.reason??''))wait=300;
+        const text=[state?.reason,...(state?.notes??[])].filter(Boolean).join('；');
+        if(state?.reason)rewards?.observe('resourceField',text);
+        if(text&&text!==lastResourceFieldNotes)stepLog('world')({title:'资源田补占',skipped:true,reason:text,taskKey:'resourceField'});
+        lastResourceFieldNotes=text;
+      }catch(error){phaseFailure('world','资源田补占',error);}
+      finally{rewards?.expect('resourceField',rewards.now()+wait);resourceFieldAt=Date.now()+wait*1000;}
+    }
+    async function checkChipMines(){
+      const preference=getSettings()?.chipMine;
+      if(stop.aborted||!preference?.enabled||Date.now()<chipMineAt&&chipMinePreference===preference)return;
+      chipMinePreference=preference;let wait=60;
+      const reserved=()=>cityWarReservedFleets(cityWarState,getSettings(),(Date.now()+(client.serverClockOffsetMs||0))/1000);
+      try{
+        doing('检查硅矿');
+        const state=await runChipMines(client,config,player,{getSettings,ledger:usageLedger,enabled:()=>!stop.aborted&&client.connected,reservedFleetIds:reserved,
+          canUseFleet:id=>!dispatchReservationReason(client,getSettings(),'chipMine',id)&&!reserved().includes(id),
+          report:entry=>{summary.world.planned++;summary.world.results.push(entry);stepLog('world')({...entry,title:entry.label,taskKey:'chipMine'});}});
+        if(state?.retreat)wait=5;
+        else if(state?.rejected||/已领满|尚未开放/.test(state?.reason??''))wait=300;
+        const text=[state?.reason,...(state?.notes??[])].filter(Boolean).join('；');
+        if(state?.reason)rewards?.observe('chipMine',text);
+        if(text&&text!==lastChipMineNotes&&!/抢占间隔未到/.test(text))stepLog('world')({title:'自动采矿',skipped:true,reason:text,taskKey:'chipMine'});
+        lastChipMineNotes=text;
+      }catch(error){phaseFailure('world','自动采矿',error);}
+      finally{rewards?.expect('chipMine',rewards.now()+wait);chipMineAt=Date.now()+wait*1000;}
+    }
     async function checkTreasure() {
       if (stop.aborted || !treasureAutomationEnabled(getSettings()) || Date.now() < treasureAt) return;
       const checkedFollowVersion=followVersion;followPending=false;
       if(getSettings()?.cityWar.reserveDuringWar)await checkCityWar();
       try {
+        doing('检查货轮');
         await runTreasureLoot(client, protocol, config, player, { getSettings, ledger: usageLedger,
           reservedFleetIds: cityWarReservedFleets(cityWarState,getSettings(),(Date.now()+(client.serverClockOffsetMs||0))/1000), petrolCeiling: cityFuelCeiling,
           canUseFleet: id => {
@@ -277,6 +326,7 @@ export async function runLoop(client, protocol, {
       if (Date.now() < cityWarAt && cityWarPreference === getSettings().cityWar) return;
       cityWarPreference = getSettings().cityWar;
       try {
+        doing('检查城战');
         cityWarState = await runCityWar(client, protocol, config, player, { getSettings, ledger: usageLedger,canUseFleet:id=>!watchFleetMaintenance(client).held().includes(id)&&!legacyFleetReservationReason(client,id)&&(getSettings().cityWar.reserveDuringWar||!dispatchReservationReason(client,getSettings(),'cityWar',id)),
           enabled: () => !stop.aborted && client.connected && cityWarEnabled(getSettings()),
           onStep(entry) { summary.world.planned++; summary.world.results.push(entry); stepLog('world')({ ...entry, category: '城战接续' }); },
@@ -338,6 +388,7 @@ export async function runLoop(client, protocol, {
     } }));
     await schedule(async () => {
       if (stop.aborted) return;
+      doing('第 '+round+' 轮：检查任务、日常和奖励');
       beginAdRound(client);
       if (!isEnabled && enabled('tasks')) {
         try {
@@ -529,6 +580,10 @@ export async function runLoop(client, protocol, {
         try { await serviceGuildAid(client, protocol, config, { player, enabled: () => legacyActive('guildAidHelp'), scheduler: rewards, report: serviceReport('dailies', '联盟互助') }); }
         catch (error) { phaseFailure('dailies', '联盟互助检查', error); }
       }
+      if (isEnabled && legacyEnabled('homeWorkshop')) {
+        try { await serviceHomeWorkshop(client, config, { player, enabled: () => legacyActive('homeWorkshop'), scheduler: rewards, report: serviceReport('dailies', '家园工坊') }); }
+        catch (error) { phaseFailure('dailies', '家园工坊检查', error); }
+      }
       if (isEnabled && ['equipmentCollect', 'equipmentCraft'].some(legacyEnabled)) {
         try { await serviceEquipmentCrafting(client, config, { player, enabled: legacyActive, scheduler: rewards, report: serviceReport('world', '装备制造') }); }
         catch (error) { phaseFailure('world', '装备厂检查', error); }
@@ -615,6 +670,7 @@ export async function runLoop(client, protocol, {
       }
       if (isEnabled && groupEnabled('船只')) {
         try {
+          doing('第 '+round+' 轮：潜水船和拾荒船采集');
           await observed(['autoDive','diveEnhance','autoSalvage','salvageEnhance'],()=>serviceBoats(client, config, enabled, entry => {
             if (entry.key === 'autoDive' && entry.ok) diveCompleted = true;
             if (!entry.skipped) summary.tasks.planned++;
@@ -633,6 +689,7 @@ export async function runLoop(client, protocol, {
         } catch (error) { phaseFailure('tasks', '周活动检查', error); }
       }
       if (groupEnabled('海面')) {
+        doing('第 '+round+' 轮：检查基地、工厂和农田');
         const adSpeedUpResults = [];
         const adSpeedUpKeys = ['adSpeedUpProduce', 'adSpeedUpBuilding', 'adSpeedUpMuseum'];
         if (isEnabled && adSpeedUpKeys.some(enabled)) {

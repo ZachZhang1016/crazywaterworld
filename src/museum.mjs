@@ -2,7 +2,7 @@ import { uidText } from './hero-equipment.mjs';
 import { toNumber } from './client.mjs';
 import { describeLogError } from './log-errors.mjs';
 import { displayMaterial } from './config.mjs';
-import { readOrderReservedStock, beginOrderMaterialSpend, cancelOrderMaterialSpend } from './order-reservations.mjs';
+import { readOrderReservedStock, beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend } from './order-reservations.mjs';
 
 const accounts = new Map();
 const keys = ['museumCollect', 'museumExplore'];
@@ -313,6 +313,7 @@ export async function serviceMuseum(client, protocol, config, {
         const observed = stages.find(s => s.stageId === current.stageId);
         if (!observed || observed.expedition?.endTime !== expedition.endTime || observed.expedition?.startTime !== expedition.startTime
           || !sameHeroes(observed.expedition?.heroIds ?? [], chosen)) throw new Error('派队回包已收到，关卡状态尚未同步，已暂停重复派队');
+        acknowledgeOrderMaterialSpend(debit);
         reconcile(session, stages);
         emit({ key: 'museumExplore', label: `博物馆探险 · 已派遣 ${chosen.length} 名英雄前往「${cfg[0].name || current.stageId}」，一倍时长`, ok: true });
         break; // A single new team per call, even when more slots are open.

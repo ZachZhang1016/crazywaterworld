@@ -58,7 +58,7 @@ npm run sync-art              # 同步素材；缓存缺图可加 -- --fetch
 - `loop.mjs` 编排自动任务，结合开关、状态、到期时间、推送和账本决定何时复查，并非第二轮计划必然为空。CLI 与控制台共用它，是否传 `isEnabled` 会影响路径，修改需检查两侧。
 - `server.mjs` 管理 HTTP API 与账号会话；同账号手动和挂机写操作经 `enqueue` 串行执行，新增写路由也必须接入。暂停、切号或等待期间关闭开关后，发送前再次检查。
 - 挂机一轮是一个 `enqueue` 任务，可持续一分钟以上。新增只读路由用 `readJob` 或 `progressionJob(..., { read: true })`，队列忙时经 `GameClient.interleaveRead` 插在两次请求之间。`PromptResponse` 没有请求编号，不能让读取与其他请求同时在途；这条通道只能用于确实不改变游戏状态的读取。
-- 连接断开或被顶号时，`connectionLost` 停止挂机并清除持久开关，不自动重连。自动重连和 Webhook 通知已暂时移除，需要时从 git 历史恢复 `reconnect.mjs`、`notify.mjs`。
+- 连接断开或被顶号时，`connectionLost` 停止挂机并清除持久开关。`loop.autoReconnect`（默认 false）开启时，持续挂机的网络掉线由 `scheduleRecovery` 退避重连并保留持久开关；被顶号、登录被拒、手动停止和暂停托管一律不重连；被顶号前在持续挂机的，用户点“恢复托管”时由 `session.interrupted` 接着跑。Webhook 通知已移除，需要时从 git 历史恢复 `notify.mjs`。
 - `reward-schedule.mjs` 记录奖励下次检查时间，相关推送提前唤醒。推送只触发串行检查，不能另开并行派遣绕过预算。
 - `accounts.mjs`、`capture.mjs`、`tools/mitm-*.mjs` 管理账号与采集；采集会临时改系统代理和用户证书。
 
@@ -98,7 +98,10 @@ npm run sync-art              # 同步素材；缓存缺图可加 -- --fetch
 - `fleet-availability.mjs` 统一派遣顺序和两代占用桥接：默认城战、首杀、世界 Boss、巨轮跟随、普通巨轮、联盟情报。意向预留不抢占真实在途舰队；首杀、城战窗口等预留只阻止低优先级任务。
 - `fleet-settlement.mjs` 依据服务端状态核对占用。解除占用时保留防重证据与已确认费用，空闲不代表未知任务已成功。
 - `fleet-maintenance.mjs` 复用启用城战/巨轮的 `autoRepair` 和舰队名单，空闲后普通补满，不要求下一个目标或仍处于城战时段。同舰队取优先来源的维修参数，遵守该来源保留量与预算。
-- `world-boss.mjs` 只在服务器当天参与次数为 0 时派一支空闲舰队；城战接续、万吨巨轮、首杀各自检查目标、耐久、汽油和持久防重记录。城战原生委任额度来自服务器 VIP 规则，不能写死次数；`cityWar.nativeCommissionLimit` 默认 -1 按 VIP 等待，0 关闭所选舰队的原生委任后接管，N 表示先用 N 次再关闭，关闭结果需回读 `MyFleetsResponse` 确认。
+- `world-boss.mjs` 只在服务器当天参与次数为 0 时派一支空闲舰队；城战接续、万吨巨轮、首杀各自检查目标、耐久、汽油和持久防重记录。城战原生委任额度来自服务器 VIP 规则，不能写死次数；`cityWar.fleetCities` 按“舰队|场景:城市”指定目标，指定的舰队一律按关闭委任处理，目标失效时退回自动选城；`cityWar.nativeCommissionLimit` 默认 -1 按 VIP 等待，0 关闭所选舰队的原生委任后接管，N 表示先用 N 次再关闭，关闭结果需回读 `MyFleetsResponse` 确认。
+- `resource-field-auto.mjs` 在其他舰队任务之后补占本盟城内的资源田，只补空位、不放弃已有的田；账本键 `res-field:<worldId>:<grid>`，汽油计数 `resourceFieldPetrol` 与其他出征共用待确认汽油。
+- `chip-mine-auto.mjs` 排在资源田之后，只处理所选等级的硅矿：先占空位，再抢 `guildIds` 内联盟中战力更低的采集位（`maxPowerPercent` 超过 100 时，更弱的都打过一遍后才用最强空闲舰队打略强的），`attackOthers` 开启时名单内无合适目标才打其他联盟；上一支未到位或结果未知时不派下一支，`ChipMineRetreatRequest` 只用于两种情况：`recallBeforeWar` 按账本 `details.travel` 提前撤回城战舰队，以及撤回初等硅矿的舰队：`lowMineFallback` 开启时含手动派去的，关闭时只限账本 `details.low`；须仍来得及靠中高矿吃满或次数已满，派出与撤回之间留 1 小时余量防止来回。`ChipMineResponse` 不带格子编号，多座矿必须串行读取；账本键 `chip-mine:<worldId>:<grid>:<index>`，抢占用 `T<对手摘要>` 代替 index，`details.losses` 累计当天输的次数（先各打一遍；相邻不足 30 分钟的败仗算一轮，全输过后歇 30 分钟从头打），计数 `chipMinePetrol`、`chipMineAttacks`。联盟按完整编号保存，换赛季后旧名单自动失效。
+- `home-workshop.mjs`（`schedule.homeWorkshop`）处理家园工坊，协议名 `DualCombine*`：每步按服务器返回的棋盘重新计算，合成与交单规则同客户端 `DualCombineView`；交单和取箱没有响应，靠重读 `DualCombineInfoResponse` 确认。不发付费体力、扩仓、出售请求。
 - `equipment-forge.mjs` 管详细锻造，`equipment-crafting.mjs` 保留原手动制造；达到下单上限不应阻止完工领取。海兽放生与装备分解不能读取客户端本地锁定，页面帮助必须说明限制。`antique-upgrade.mjs` 管藏品激活、升星、大师等级和套装升级；激活只消耗对应碎片，升星可用万能碎片，套装与大师消耗金币/经验；结果未知时按持久键阻止重复发送。
 - `seasonal-activities.mjs` 与奖励模块处理新活动；消费动作与免费奖励分别门控。`side-rewards.mjs` 处理漫剧、擂台赛每日礼包和赛季宝箱；擂台赛状态只有推送，由 `server.mjs` 记在连接上。`gift-codes.mjs` 按账号保存记录，多账号各自排队、发送跨账号串行；未知或连接失败只停该账号，限频停止同批未发送账号，未知码不重发。
 - 世界地图、活动统计和排行榜是只读展示。地图移动位置为已同步行军数据的推算，自动刷新间隔与挂机独立，不能承诺实时坐标。

@@ -91,4 +91,19 @@ await test('手动交单明确拒绝可重读重试，未知结果保留材料',
     } else assert.throws(() => confirmOrderMaterialSpends(f.player, new Map([['fish', 10]])), /尚未确认/);
   }
 });
+await test('已接受的扣款在原料持续产出时到时解除，未知结果不解除', async () => {
+  const realNow = Date.now;
+  try {
+    for (const mode of ['ok', 'unknown']) {
+      const f = fixture(); f.state.mode = mode;
+      await f.run();
+      f.state.mode = 'ok'; f.state.stock = 50; // 扣款后又产出，库存不会再低于旧值
+      assert.equal((await f.run()).results[0].skipped, true, '等待期内仍阻止');
+      Date.now = () => realNow() + 61000;
+      assert.equal((await f.run()).results[0][mode === 'ok' ? 'ok' : 'skipped'], true);
+      assert.equal(f.state.writes.length, mode === 'ok' ? 2 : 1);
+      Date.now = realNow;
+    }
+  } finally { Date.now = realNow; }
+});
 console.log('海面材料迁移专项 ' + count + '/' + count + ' 通过');

@@ -1,5 +1,5 @@
 import { displayMaterial } from './config.mjs';
-import { readOrderReservedStock, beginOrderMaterialSpend, cancelOrderMaterialSpend } from './order-reservations.mjs';
+import { readOrderReservedStock, beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend } from './order-reservations.mjs';
 import { toNumber } from './client.mjs';
 
 const key = 'guildOrders';
@@ -182,6 +182,7 @@ export async function serviceGuildOrders(client, protocol, config, { player, ena
       delay(180);
       return finish({ ok: false, error: '服务端未返回明确的联盟订单奖励，已暂停重复提交，请核对游戏记录' });
     }
+    acknowledgeOrderMaterialSpend(debit);
     delay(60);
     return finish({ ok: true, label: label + ' · 已提交 1 单，获得' + rewards.map(item => displayMaterial(config, item.id) + ' ×' + toNumber(item.num)).join('、') });
   } catch (error) {

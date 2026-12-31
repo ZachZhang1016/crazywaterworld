@@ -1,7 +1,7 @@
 import { displayMaterial } from './config.mjs';
 import { toNumber } from './client.mjs';
 import { uidText } from './hero-equipment.mjs';
-import { beginOrderMaterialSpend, cancelOrderMaterialSpend, readOrderReservedStock } from './order-reservations.mjs';
+import { beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend, readOrderReservedStock } from './order-reservations.mjs';
 
 const key = 'guildAidHelp';
 const label = '联盟互助';
@@ -52,6 +52,7 @@ export async function serviceGuildAid(client, protocol, config, { player, enable
       later(300);
       return finish({ ok: false, error: error.message });
     }
+    acknowledgeOrderMaterialSpend(debit);
     later(60);
     const used = [...counts].map(([id, count]) => displayMaterial(config, id) + ' ×' + count).join('、');
     const rewards = (reply?.reward?.asset ?? []).map(item => displayMaterial(config, item.id) + ' ×' + toNumber(item.num)).join('、');

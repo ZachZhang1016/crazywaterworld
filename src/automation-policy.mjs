@@ -1,6 +1,6 @@
 import { normalize } from './worlds.mjs';
 import { goldAccountKey, reserveGold, rejectGold, cancelUnsentGold } from './gold-reservations.mjs';
-import { beginOrderMaterialSpend, cancelOrderMaterialSpend, confirmOrderMaterialSpends } from './order-reservations.mjs';
+import { beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend, confirmOrderMaterialSpends } from './order-reservations.mjs';
 
 export class AutomationSkip extends Error {
   constructor(message) { super(message); this.code = 'AUTOMATION_SKIP'; }
@@ -99,7 +99,8 @@ export function worldActionAllowed(settings, step, config) {
   const type = typeof id === 'string' ? (config?.tables?.BuildingCfg?.data ?? []).map(row => row.buildingType).sort((a, b) => b.length - a.length).find(t => id.endsWith(t)) : null;
   if (['build', 'upgrade', 'weekFactory'].includes(step.kind) && settings.building.disabledTypes.some(value => value === id || value === type)) return false;
   if (['startProduce', 'speedUpProduce'].includes(step.kind) && settings.factory.disabledTypes.some(value => value === id || value === type)) return false;
-  if (step.request === 'SetFactoryAutoProduceRequest' && !settings.factory.cooperateNative) return false;
+  if (step.request === 'SetFactoryAutoProduceRequest' && !settings.factory.cooperateNative && !(step.seedReserve && settings.farm.seedReserve > 0) && !(step.merchantFirst && settings.factory.merchantFirst)) return false;
+  if (step.request === 'CancelFactoryAutoProduceRequest' && !(step.merchantFirst && settings.factory.merchantFirst && settings.factory.produce)) return false;
   if (step.request === 'StartFactoryProduceRequest' && !settings.factory.produce) return false;
   if (step.request === 'FarmHarvestRequest') return settings.farm.enabled && settings.farm.harvest;
   if (step.request === 'FarmPlantRequest') return settings.farm.enabled && (settings.farm.autoPlant || settings.farm.customPlant);
@@ -244,8 +245,10 @@ export function createActionGuard(client, getSettings, ledger, { enabled = () =>
     async after(step, ticket, outcome) {
       if (ticket && outcome?.ok && !('sent' in outcome)) ledger.confirm(ticket);
       // A confirmed action does not prove resource snapshots caught up.
-      // Shared barriers wait for later observed debits.
-      forget(reservationFor(step, ticket));
+      // Shared barriers wait for an observed debit or a later full snapshot.
+      const record = reservationFor(step, ticket);
+      if (outcome?.ok) acknowledgeOrderMaterialSpend(record?.materials);
+      forget(record);
     },
     async cancel(step, ticket, { notSent = false, error } = {}) {
       const record = reservationFor(step, ticket);

@@ -70,7 +70,10 @@ export async function serviceBoats(client, config, enabled, report, options = {}
   const resolve = makeTypeResolver(config);
   const buildings = (water.building ?? []).filter(b => b.level > 0);
   const upgrades = config.tables.BuildingUpgradeCfg.data;
-  const capacity = buildings.reduce((sum, b) => {
+  // 效果 16 是服务器给出的单种原料上限，已含 VIP 与英雄加成；读不到时才按仓库建筑保守估算。
+  const effects = await client.request('GameEffectRequest', {}, 'GameEffectResponse').catch(() => null);
+  const limit = normalize(effects)?.effects?.find(effect => effect.id === 16)?.value;
+  const capacity = limit > 0 ? limit : buildings.reduce((sum, b) => {
     const row = upgrades.find(r => r.buildingType === resolve(b.buildingId) && r.level === b.level);
     return sum + (row?.effect?.find(e => e[0] === '资源储量上限')?.[1] ?? 0);
   }, 0);

@@ -54,6 +54,7 @@
 
 .config-order-row { display:grid; grid-template-columns:20px minmax(90px,1fr) auto; align-items:center; gap:8px; border-bottom:1px solid var(--border); padding:8px 0 }
 .config-order-row:last-child { border-bottom:0 }
+.config-fleet-cities .config-order-row { grid-template-columns:minmax(90px,1fr) minmax(0,2fr) }
 .config-dispatch-row { display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border) }
 .config-dispatch-row:last-child { border-bottom:0 }
 .config-dispatch-row .config-order-tools { grid-column:auto; flex-wrap:nowrap }

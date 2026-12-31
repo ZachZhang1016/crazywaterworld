@@ -3,6 +3,7 @@ import { automationTasks } from './automation.mjs';
 // 这里只定义界面的唯一入口；保存时仍使用原字段，不迁移或重置既有值。
 const controls = [];
 const add = (key, label, group, options = {}) => controls.push({ key, label, group, fields: [key], ...options });
+add('loop.autoReconnect', '网络断开后自动重连', '总控制', { help: '只恢复持续挂机的网络中断，间隔从 10 秒逐步延长到 5 分钟。账号在别处登录、登录被拒或手动停止时不重连。要自己上号请先点“暂停托管”。' });
 add('loop.world', '基地执行总开关', '总控制');
 add('loop.dailies', '日常行动与点金总开关', '总控制', { help: '控制英雄免费/券招募、点金、竞技场、海盗日常和折扣店。免费领奖等独立项目不由本项控制。' });
 add('loop.tasks', '主线、支线与成就总开关', '总控制');
@@ -23,6 +24,8 @@ for (const [key,label] of [
 for (const [key,label] of [['fishing','自动钓鱼'],['floaters','拾取海面原料漂浮物'],['antiqueFloaters','打捞海面藏品宝箱'],['diving','潜水打捞原料'],['salvage','拾荒船自动拾荒'],['upgradeFishing','钓具强化与升级'],['upgradeDiving','潜水船坞强化与升级'],['upgradeSalvage','拾荒船强化与升级']]) add('gather.'+key,label,'采集',{gates:['loop.world']});
 for (const [key,label] of [['claimTasks','领取每日任务奖励'],['claimDailyChest','领取每日活跃宝箱'],['claimWeeklyChest','领取每周活跃宝箱'],['claimGift','每日免费赠礼']]) add('dailies.'+key,label,'任务与领奖',{gates:['dailies.enabled']});
 add('worldBoss.enabled','世界Boss每日首战派遣','世界与挑战',{help:'每天仅在服务器计数为0时派出一支空闲舰队；消耗汽油，结果不明确时不重复派遣。'});
+add('chipMine.enabled','自动采集硅矿','世界与挑战',{help:'一次派一支空闲舰队去所选硅矿：先占空位，没有空位时只抢指定联盟中战力更低的采集位。消耗汽油，舰队会一直留在矿里。'});
+add('resourceField.enabled','资源田自动补占','世界与挑战',{help:'占领数未满时，每次派一支空闲舰队占本盟城池内的资源田；每次消耗汽油，不放弃已有的田，不抢占其他舰队任务。'});
 add('radar.enabled','联盟情报自动处理','世界与挑战',{help:'逐条领取已完成奖励，并用所选空闲舰队处理新情报。不会开启游戏原生月卡自动功能；消耗遵守情报预算。'});
 add('treasure.enabled','万吨巨轮自动参与','世界与挑战');
 add('cityWar.enabled','城战自动接续','世界与挑战');
@@ -38,13 +41,14 @@ for (const task of automationTasks) {
 }
 // 挂机页仅展示现有模块入口；其余细项仍使用原字段，在游戏配置编辑。
 const idleModules = {
+ 'loop.autoReconnect':['基地','runtime','网络断开后自动重连'],
  'loop.world':['基地','building','基地运行'],
  'building.enabled':['基地','building','建筑'], 'factory.enabled':['基地','factory','工厂'],
  'farm.enabled':['基地','farm','农田'], 'resident.enabled':['基地','resident','居民需求'],
  'cargo.enabled':['基地','cargo','贸易港口'], 'events.enabled':['基地','events','随机事件'],
  'pet.enabled':['基地','pet','海兽培育室'], 'museum.enabled':['基地','museum','博物馆探宝'],
  'forge.enabled':['基地','forge','装备锻造'], 'gold.enabled':['基地','gold','每日付费点金'],
- 'worldBoss.enabled':['世界','worldBoss','世界Boss首战'], 'radar.enabled':['世界','radar','联盟情报'],
+ 'worldBoss.enabled':['世界','worldBoss','世界Boss首战'], 'resourceField.enabled':['世界','resourceField','资源田补占'], 'chipMine.enabled':['世界','chipMine','自动采集硅矿'], 'radar.enabled':['世界','radar','联盟情报'],
  'treasure.enabled':['世界','treasure','万吨巨轮'], 'cityWar.enabled':['世界','cityWar','城战接续'],
  'schedule.pirate':['世界','pirate-sweep','海盗日常扫荡'],
  'heroes.enabled':['英雄','heroes','英雄养成'],

@@ -93,7 +93,7 @@ export async function readWorldOverview(client,config,player,settings,ledger,{ma
  const inventory=bag?normalize(bag).items:null;
  const resources=['汽油','种子','公会科技点'].map(id=>({id,name:id==='公会科技点'?'科技点':id,value:Array.isArray(inventory)&&inventory.filter(i=>i.itemId===id).every(i=>Number.isSafeInteger(i.num)&&i.num>=0)?inventory.filter(i=>i.itemId===id).reduce((n,i)=>n+i.num,0):null}));
  const usage=ledger.snapshot(),counters=usage.counters,pending=ledger.pendingCounters(),confirmed=ledger.confirmedCounters?.();
- const fuelActivities=[['万吨（含维修）','treasurePetrol'],['城战（含维修）','cityWarPetrol'],['联盟情报','radarPetrol'],['海盗首杀','piratePetrol'],['世界Boss','worldBossPetrol']].map(([name,key])=>({name,confirmed:confirmed&&Number.isSafeInteger(confirmed[key]??0)?confirmed[key]??0:null,pending:Number.isSafeInteger(pending[key]??0)?pending[key]??0:null}));
+ const fuelActivities=[['万吨（含维修）','treasurePetrol'],['城战（含维修）','cityWarPetrol'],['联盟情报','radarPetrol'],['海盗首杀','piratePetrol'],['世界Boss','worldBossPetrol'],['资源田补占','resourceFieldPetrol'],['自动采矿','chipMinePetrol']].map(([name,key])=>({name,confirmed:confirmed&&Number.isSafeInteger(confirmed[key]??0)?confirmed[key]??0:null,pending:Number.isSafeInteger(pending[key]??0)?pending[key]??0:null}));
  const sum=key=>fuelActivities.every(r=>r[key]!==null)?fuelActivities.reduce((n,r)=>n+r[key],0):null;
  const fuelUsage={day:usage.day,stock:resources.find(r=>r.id==='汽油')?.value??null,confirmed:sum('confirmed'),pending:sum('pending'),activities:fuelActivities};
  const budgets=[['情报','radarPetrol',settings.radar.dailyPetrolLimit],['城战','cityWarPetrol',settings.cityWar.dailyPetrolLimit],['巨轮维修','treasureRepairPetrol',settings.treasure.dailyRepairPetrolLimit]].map(([name,key,limit])=>({name,limit,used:counters[key]??0,pending:pending[key]??0,remaining:limit?Math.max(0,limit-(counters[key]??0)):null}));
@@ -109,10 +109,10 @@ export async function readWorldOverview(client,config,player,settings,ledger,{ma
   const held=Object.entries(records).find(([key,r])=>r.details?.buildingId===f.id && fleetRecordReason({[key]:r},f.id));
   const kind=held?.[1].details.kind;
   const waitingAtHome=!!held && raw?.state===1 && !raw.curGridIdx;
-  const waitingLabel=({'radarSend':'情报占用待核对','pirateFirst':'首杀战果待确认','worldBoss':'首战占用待核对','cityDispatch':'城战占用待核对','citySlot':'城战占用待核对','cityRepair':'维修待核对','treasureRepair':'维修待核对','treasureDispatch':'货轮派遣待核对'})[kind];
-  const heldTask=waitingAtHome?waitingLabel:({'radarSend':'情报','pirateFirst':'海盗首杀','worldBoss':'世界Boss'})[kind];
+  const waitingLabel=({'radarSend':'情报占用待核对','pirateFirst':'首杀战果待确认','worldBoss':'首战占用待核对','resField':'占田出征待核对','chipMine':'采矿出征待核对','cityDispatch':'城战占用待核对','citySlot':'城战占用待核对','cityRepair':'维修待核对','treasureRepair':'维修待核对','treasureDispatch':'货轮派遣待核对'})[kind];
+  const heldTask=waitingAtHome?waitingLabel:({'radarSend':'情报','pirateFirst':'海盗首杀','worldBoss':'世界Boss','resField':'资源田补占','chipMine':'自动采矿'})[kind];
   if(waitingAtHome && waitingLabel)f.state=waitingLabel;
-  const preferred=({'radarSend':'radar','pirateFirst':'pirates','worldBoss':'boss'})[held?.[1].details.kind];
+  const preferred=({'radarSend':'radar','pirateFirst':'pirates','worldBoss':'boss','resField':'fields'})[held?.[1].details.kind];
   const target=grid>0?targetPoint(grid,raw?.treasureLootUid,preferred):null;
   const ship=(treasure?.treasure??[]).find(t=>String(t.uid)===String(raw?.treasureLootUid));
   const city=cityCfg.find(c=>c.id===(raw?.state===2?raw.targetCityId:raw?.cityId));

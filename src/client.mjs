@@ -12,7 +12,8 @@ const MEMBER_REQUESTS = new Set([
 ]);
 
 export const TICK_INTERVAL_MS = 1000;
-export const PING_TIMEOUT_MS = 1000;
+// 世界地图等大包传输时 pong 会排在后面；按“持续无任何数据”判断断线，不能只看 pong 是否在 1 秒内返回。
+export const PING_TIMEOUT_MS = 5000;
 export const LOGIN_TIMEOUT_MS = 15000;
 export const ACK_DELAY_MS = 1000;
 export const HEARTBEAT_DEADLINE_MS = 604800000 + TICK_INTERVAL_MS;
@@ -400,7 +401,7 @@ export class GameClient extends EventEmitter {
       const now = Date.now();
       if (this.connected) {
         if (this.lastPingTimestamp > 0) {
-          if (now - this.lastPingTimestamp > PING_TIMEOUT_MS) {
+          if (now - Math.max(this.lastPingTimestamp, this.lastResponseAt) > PING_TIMEOUT_MS) {
             this.emit('warn', 'ping timeout');
             this.lastPingTimestamp = 0;
             this.failConnection('心跳超时，连接已断开');

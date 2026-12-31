@@ -1,7 +1,7 @@
 import { exactAutomationId } from './automation-policy.mjs';
 import { normalize } from './worlds.mjs';
 
-const fleetKey = /^(?:radar-send|world-boss|pirate-first|cityWar|treasureRepair|treasure):(\d+):/;
+const fleetKey = /^(?:radar-send|world-boss|pirate-first|res-field|chip-mine|cityWar|treasureRepair|treasure):(\d+):/;
 const repairKinds = new Set(['cityRepair', 'treasureRepair']);
 const integer = Number.isSafeInteger;
 const dayOf = (seconds) => Math.floor((seconds + 28800) / 86400);
@@ -101,6 +101,7 @@ export function outstandingFleets(records, worldId) {
     if (!match || match[1] !== String(worldId) || r.expired || !d?.buildingId) return false;
     if (d.kind === 'radarSend' || d.kind === 'worldBoss') return d.active !== false;
     if (d.kind === 'pirateFirst') return !['won', 'lost'].includes(d.outcome);
+    if (d.kind === 'resField' || d.kind === 'chipMine') return d.returned !== true;
     return (
       repairKinds.has(d.kind) ||
       d.kind === 'citySlot' ||
@@ -213,6 +214,36 @@ export function settleFleetSnapshot(
         }
       }
       // 单靠空闲或全服广播不能核销未知首杀。首杀模块另行核实参战格、目标和个人战报。
+      continue;
+    }
+    if (d.kind === 'resField') {
+      const atTarget =
+        (fleet.state === 2 && fleet.targetGridIdx === d.grid) || (fleet.state === 3 && fleet.curGridIdx === d.grid);
+      if (atTarget && !r.confirmed) {
+        ledger.resolveKey(key, true);
+        changes.push({ key, reason: '确认占田出征' });
+      } else if (home && integer(now) && integer(d.sentAt) && now - d.sentAt >= (r.confirmed ? 5 : 120)) {
+        // 舰队已归队，汽油是否扣除以之后的库存为准；是否占到由资源田列表判断。
+        ledger.resolveKey(key, true, { ...d, returned: true });
+        changes.push({ key, reason: '占田舰队已归队' });
+      }
+      continue;
+    }
+    if (d.kind === 'chipMine') {
+      const atTarget =
+        (fleet.state === 2 && fleet.targetGridIdx === d.grid) ||
+        ([3, 5].includes(fleet.state) && fleet.curGridIdx === d.grid);
+      const mined = atTarget && fleet.state !== 2 && fleet.chipWar?.rewardTs > 0;
+      if (atTarget && (!r.confirmed || (mined && !d.mined))) {
+        // 记下单程用时，城战前据此提前撤回。
+        const travel = fleet.state === 2 && fleet.moveEndTs > fleet.moveStartTs ? fleet.moveEndTs - fleet.moveStartTs : d.travel;
+        ledger.resolveKey(key, true, { ...d, ...(integer(travel) ? { travel } : {}), ...(mined ? { mined: true } : {}) });
+        changes.push({ key, reason: mined ? '确认已占采集位' : '确认采矿出征' });
+      } else if (home && integer(now) && integer(d.sentAt) && now - d.sentAt >= (r.confirmed ? 5 : 120)) {
+        // 归队前没有采集过，视为抢占失败，由采矿模块决定冷却。
+        ledger.resolveKey(key, true, { ...d, returned: true });
+        changes.push({ key, reason: '采矿舰队已归队' });
+      }
       continue;
     }
     if (d.kind === 'treasureDispatch') {

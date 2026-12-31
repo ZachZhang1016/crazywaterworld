@@ -7,6 +7,8 @@ const now = client => Math.floor((Date.now() + (client.serverClockOffsetMs || 0)
 // action can precede the inventory update, so readers must not reuse that old
 // balance, even on a later loop or a replacement connection.
 const materialSpends = new Map();
+// 已被服务器接受的扣款，过了这段时间后重新读取的完整库存必然包含它。
+const ACKNOWLEDGED_SETTLE_MS = 60000;
 
 function idText(value) {
   if (value && Number.isInteger(value.low) && Number.isInteger(value.high)) {
@@ -61,10 +63,18 @@ export function cancelOrderMaterialSpend(handle) {
   if (handle && materialSpends.get(handle.account) === handle) materialSpends.delete(handle.account);
 }
 
+// 服务器已接受消费。原料会持续产出，库存可能不再低于扣款后的数值，
+// 因此已接受的扣款改按时间解除；结果未知的扣款不调用这里，仍等待库存下降。
+export function acknowledgeOrderMaterialSpend(handle) {
+  if (handle && materialSpends.get(handle.account) === handle) handle.acknowledgedAt ??= Date.now();
+}
+
+// stock 必须是调用前刚读取的完整库存。
 export function confirmOrderMaterialSpends(player, stock) {
   const account = accountKey(player);
   const saved = materialSpends.get(account);
   if (!saved) return;
+  if (saved.acknowledgedAt != null && Date.now() - saved.acknowledgedAt >= ACKNOWLEDGED_SETTLE_MS) { materialSpends.delete(account); return; }
   for (const [id, after] of saved.remaining) {
     if ((stock.get(id) ?? 0) <= after) saved.remaining.delete(id);
   }

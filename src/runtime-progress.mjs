@@ -7,6 +7,8 @@ export function runtimeProgress(control,observation,usage={counters:{}},{running
   'forge.enabled':['forgeStarts','本工具今日锻造','单'],
   'resident.enabled':['residentOrders','本工具今日交单','单'],
   'cargo.enabled':['cargoLoads','本工具今日装货','次'],
+  'chipMine.enabled':['chipMineAttacks','本工具今日抢占','次'],
+  'resourceField.enabled':['resourceFieldPetrol','本工具今日占田用油',''],
   'worldBoss.enabled':['worldBossPetrol','本工具今日首战用油',''],
   'trials.paid':['trialDiamonds','本工具今日扫荡用钻',''],
  };

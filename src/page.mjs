@@ -733,6 +733,31 @@ function compactOverviewText(text){
    .replaceAll('当前没有可读取的万吨货轮','暂无万吨货轮').replaceAll('当前不在服务器','未到')
    .replaceAll('受总控限制：','受限：').replaceAll('当前没有新的联盟福利礼包','暂无联盟福利礼包');
 }
+let currentWorkKey='',currentWorkData=null;
+function currentStepText(){
+ const data=currentWorkData,step=data?.now?.activity;if(!data?.running)return '挂机没有运行';if(!step)return '挂机运行中';
+ const left=step.until?Math.max(0,Math.ceil((step.until-Date.now())/1000)):0;return step.text+(step.until?left?'，还有 '+left+' 秒':'，即将开始':'');
+}
+function renderCurrentWork(data){
+ currentWorkData=data;const root=$('current-work'),now=data.now??{},key=JSON.stringify([current,data.running,now.lines,now.recent]);
+ const old=root.querySelector('.current-step');if(key===currentWorkKey&&old){old.textContent=currentStepText();return;}
+ currentWorkKey=key;clear(root);root.append(el('p','current-step',currentStepText()));
+ if(now.lines?.length){const list=el('dl');for(const row of now.lines)list.append(el('dt','',row.title),el('dd','',row.text));root.append(list);}
+ if(now.recent?.length){root.append(el('p','dim','最近完成'));const list=el('ul');for(const row of now.recent){const item=el('li');item.append(el('time','',new Date(row.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})),row.text);list.append(item);}root.append(list);}
+}
+setInterval(()=>{const step=$('current-work').querySelector('.current-step');if(step&&currentWorkData){const text=currentStepText();if(step.textContent!==text)step.textContent=text;}},1000);
+let focusRenderKey='';
+function renderFocusProgress(data){
+ const root=$('focus-progress'),items=data.focus??[],key=JSON.stringify([current,data.running,items.map(i=>({...i,at:Math.floor((i.at??0)/60)}))]);if(key===focusRenderKey)return;focusRenderKey=key;clear(root);
+ if(!items.length){root.append(el('p','dim','连接账号并开始挂机后显示'));return;}
+ for(const item of items){
+  const box=el('section','focus-item'),head=el('header');head.append(el('strong','',item.title),el('span','',item.value));box.append(head);
+  if(item.percent!==null){const bar=el('progress');bar.max=1;bar.value=item.percent;bar.setAttribute('aria-label',item.title+' '+item.value);box.append(bar);}
+  item.lines.forEach((text,i)=>box.append(el('p',item.state==='warn'&&/只能再吃|来不及|没有舰队/.test(text)?'warn':'',text)));
+  if(item.at)box.append(el('small','dim',(data.running?'':'挂机未运行，')+'数据时间 '+new Date(item.at*1000).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false})));
+  root.append(box);
+ }
+}
 function renderAutomationOverview(data){
  overviewLoopData=data;overviewLoopOwner=current;
  const root=$('overview-task-groups'),opened=new Set([...root.querySelectorAll('details[open]')].map(d=>d.dataset.group));
@@ -782,6 +807,8 @@ $('single-go-stages').onclick=()=>document.querySelector('#tabs [data-tab=stages
 $('single-go-mutual').onclick=()=>activateConsolePage(document.querySelector('#tabs [data-tab=resources]'),'guild');
 $('idle-search').oninput=filterIdleControls;$('idle-filter').onchange=filterIdleControls;
 function renderLoop(data) {
+  renderCurrentWork(data);
+  renderFocusProgress(data);
   renderAutomationOverview(data);
   renderPirateAdvance(data.pirateAdvance);
   $('runtime-version').textContent='当前服务加载时间：'+(data.runVersion?new Date(data.runVersion).toLocaleString('zh-CN'):'旧版服务，等待加载本次更新');

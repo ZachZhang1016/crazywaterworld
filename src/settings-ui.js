@@ -79,6 +79,7 @@ const configGroups = [
     configField('factory.cooperateNative', '按需求调整游戏自动生产目标', 'switch', { help:'独立于普通自动排产，只调整游戏中已开启的自动生产目标，补齐种子及上游需求；保留正在生产队列，目标调整后回读确认并间隔至少60秒，不购买材料。' }),
     configField('factory.disabledTypes', '禁用工厂', 'multi', { catalog: 'factories', empty: '未选择，允许全部工厂', help: '控制台不再新增生产或加速，已完成产品仍按领取开关处理。游戏内已有的原生自动生产设置保持原状。' }),
     configField('factory.keepStock', '备货水位', 'number', { unit: '件 / 产品', help: '计入库存、待领取与在产数量，实际不超过游戏仓库上限。0 表示只为需求生产。' }),
+    configField('factory.merchantFirst', '不差钱商人缺料优先', 'switch', { help:'默认关闭。本期订单缺的材料及其上游（含种子和作物）排在种子备货和其他需求之前，并可为此切换游戏自动生产目标；选种厂攒原料期间会暂停游戏自动生产，备齐后自动恢复（选种厂会保持自动生产开启）。交单另由“周订单材料齐后提交”控制。' }),
     configField('factory.demandFirst', '按需优先生产'),
     configField('factory.demandPriority', '需求优先级', 'priority', { wide: true, help: '按列表顺序优先补料。勾选“工厂加速”后，会加速该来源仍缺少的在产物品；移除的来源不会自动补回。' }),
     configField('factory.speedUp', '自动加速生产', 'switch', { help: '与按来源加速独立；两种方式都遵守加速器保留量。' }),
@@ -86,9 +87,11 @@ const configGroups = [
   ] },
   { id: 'farm', title: '农田', category: 'base', fields: [
     configField('farm.enabled', '总开关'), configField('farm.harvest', '自动收割'),
-    configField('farm.autoPlant', '自动种植', 'switch', { help: '按需求与现有种子安排作物；与自定义种植互斥，也可都关闭。' }),
+    configField('farm.autoPlant', '自动种植', 'switch', { help: '账号有“农田自动种植”权限（VIP 6 起）时，保持游戏内的自动种植一直开着，断线也会继续种，种什么由游戏决定；工具只为不差钱商人缺的作物补种空田。没有权限时由工具按需求与现有种子种植。与自定义种植互斥，也可都关闭。' }),
     configField('farm.customPlant', '自定义种植', 'switch', { help: '开启后按下方顺序与水位种植，并暂停游戏内的自动种植。' }),
     configField('farm.crops', '种植优先级与备货水位', 'crops', { wide: true, when: d => d.farm.customPlant, help: '从上向下补足所需作物，计入田间预计产量。水位 0 表示不备货。' }),
+    configField('farm.seedReserve', '每种种子最低备货', 'number', { unit: '个', help: '作物未满时先补缺作物的种子；作物都达到水位后，再把每种种子补到此数量，计入库存、待收和在产，只含已解锁的种子。0 表示不单独备货。需开启工厂自动生产。种子厂在游戏内开启自动生产时，会依次把自动目标换成不足的种子，并等待原料攒够，不影响其他工厂。' }),
+    configField('farm.seedReserveLast', '有余料才备种的作物', 'crops', { wide: true, empty: '未添加，各种子同等备货。', when: d => d.farm.seedReserve > 0, help: '其他种子都备足后，才用剩余原料按从上到下的顺序生产这些作物的种子，数量是要备的种子个数，0 表示不备。它们未满也不影响其他种子开始备货。' }),
     configField('farm.speedUp', '自动加速', 'switch', { help: '只催熟仍有需求的作物，遵守公共加速器保留量。' }),
   ] },
   { id: 'gather', title: '采集', category: 'base', fields: [
@@ -167,8 +170,9 @@ const configGroups = [
   { id: 'gold', title: '每日点金', category: 'base', fields: [
     configField('gold.enabled', '每日付费点金'), configField('gold.times', '点金次数', 'number', { unit: '次 / 天', help: '按游戏当天已付费次数补足目标，包含手动次数；免费点金不计入。结果不明的请求保留次数与钻石额度。' }),
   ] },
-  { id: 'treasure', title: '万吨巨轮', category: 'world', fields: [
+  { id: 'treasure', title: '万吨巨轮与中型货轮', category: 'world', fields: [
     configField('treasure.enabled', '巨轮自动化总开关', 'switch', { help: '开始挂机后生效，独立于基地自动化。按所选舰队、参与模式和预算出征；耐久不足可先普通维修。不会召回、补油或修改编队。' }),
+    configField('treasure.qualities', '参与货轮类型', 'multi', { catalog: 'treasureQualities', empty: '请至少选择一种货轮', help: '默认只参与万吨货轮。同时选择时先派万吨，再派中型。两种货轮共用游戏每日领奖次数，中型可能先占用次数。' }),
     configField('treasure.autoJoin', '常规自动参加', 'switch', { when:d=>!d.treasure.follow, help:'仅在未开启指定跟随时生效。开启跟随后，以名单为硬条件，不使用常规自动参加兜底。' }),
     configField('treasure.participationMode', '参与模式', 'radio', { options: [['untilFull', '打满就停'], ['always', '每次参与']], help: '打满就停：达到游戏今日领奖上限后不再派遣或维修。每次参与：领奖已满仍可参加，但不增加奖励次数，其他限制仍有效。' }),
     configField('treasure.repeatAttack', '反复攻占', 'switch', { help: '已确认出征后，被打回或返航且回到主城空闲时，可再次参与同一货轮。请求结果未知时继续等待确认。' }),
@@ -221,10 +225,11 @@ const configGroups = [
     configField('schedule.worldOnlineRewards', '领取城战在线奖励', 'switch', { help: '在服务器城战时段内，按实际计时逐档领取免费在线奖励。独立于下方城战接续开关；默认关闭，保存后随挂机检查，不自动启动挂机。请求结果未知时等待计数确认，不重复领取。' }),
     configField('cityWar.enabled', '城战接续总开关', 'switch', { help: '按下方原生委任次数决定何时接续正常出战。下方预览范围选择“城战接续”；不会宣战或改变集结目标。' }),
     configField('cityWar.fleetIds', '城战参与舰队', 'multi', { catalog: 'expeditionFleets', empty: '请选择参与接续的舰队' }),
-    configField('cityWar.nativeCommissionLimit', '原生委任次数', 'number', { unit: '次', help: '-1 表示按服务器 VIP 规则等待额度用尽（旧行为）；0 表示关闭所选舰队的原生委任，由工具立即接续；N 表示先让原生委任使用 N 次（不超过 VIP 额度），再关闭开关并由工具接续。' }),
+    configField('cityWar.nativeCommissionLimit', '原生委任次数', 'number', { unit: '次', help: '-1 表示按服务器 VIP 规则等待额度用尽，委任已在游戏里关闭时直接接续；0 表示关闭所选舰队的原生委任，由工具立即接续；N 表示先让原生委任使用 N 次（不超过 VIP 额度），再关闭开关并由工具接续。' }),
     configField('cityWar.targetMode', '城战目标来源', 'choice', { options: [['alliance', '跟随联盟已宣战目标'], ['selected', '只进攻指定城市']], help: '决定允许进攻哪些城市，具体顺序由“城战目标优先”决定；不会进攻未宣战或己方城市。' }),
     configField('cityWar.targetPriority', '城战目标优先', 'choice', { options: [['fewestAllied', '按队数与距离选择'], ['original', '沿用集结／指定城市顺序']], help: '在目标来源允许的已宣战城市中，按本盟现场排队、正在交战和已同步在途舰队总数选城：以队数最少的城为基准，相差 0–9 队时选较近目标，差 10 队及以上时优先人少的城；本轮已安排的舰队也计入。多联盟同攻或数量无法确认时跳过该点，不把未知当作0人。发送前重新核对，不改变游戏原生委任选点。' }),
     configField('cityWar.cityRefs', '指定目标城市', 'multi', { catalog: 'cityTargets', empty: '请选择当前场景城市', when: d => d.cityWar.targetMode === 'selected', help: '只在勾选的城市中选择。启用队数与距离优先时按上述规则排序，勾选顺序仅作同条件时的次序；场景不匹配或未被本联盟宣战时跳过。' }),
+    configField('cityWar.fleetCities', '按舰队指定城市', 'fleetCities', { wide: true, help: '同一天宣战多座城市时，可以让每支舰队固定去打一座。指定后只打那座城，不受上方目标来源和优先规则影响，并在城战时段关闭这支舰队的原生委任（委任不能选城市），由工具一直派出。那座城当天没有宣战或已被本盟打下时，这支舰队自动改打其他宣战城市。改回自动选择后不会替你重新打开委任，工具会继续派出。' }),
     configField('cityWar.autoRepair', '耐久不足时维修', 'switch', { help: '仅正常维修；按服务器返回的完整维修报价核对汽油预算，维修完成后再出战。' }),
     configField('cityWar.repairBelowPercent', '低于此耐久比例先维修', 'number', { unit: '%', help: '还必须满足一次攻城的实际耐久消耗；已在行军、战斗、维修、驻外或其他任务中的舰队不被抢占。' }),
     configField('cityWar.maxRepairCost', '单次维修汽油上限', 'number', { unit: '汽油', when: d => d.cityWar.autoRepair, help: '0表示不限单次费用；超过非零预算就跳过整次，不假设可指定部分维修量。' }),
@@ -271,6 +276,28 @@ const configGroups = [
     configField('dailies.enabled', '日常总开关', 'switch', { help: '控制本组每日任务与奖励。基地页的付费点金独立设置。' }), configField('dailies.claimTasks', '领取每日任务奖励'),
     configField('dailies.claimDailyChest', '领取每日活跃宝箱'), configField('dailies.claimWeeklyChest', '领取每周活跃宝箱'), configField('dailies.claimGift', '领取每日免费赠礼'),
   ] },
+  { id:'resourceField',title:'资源田补占',category:'world',fields:[
+    configField('resourceField.enabled','自动补满资源田','switch',{help:'默认关闭。占领数低于游戏上限时，每次派一支空闲舰队占本盟城池内产量最高且战力足够的田。不放弃已有的田，也不更换低产田。在其他舰队任务之后检查。'}),
+    configField('resourceField.types','资源类型','multi',{catalog:'resourceFieldTypes',empty:'请至少选择一种资源田',help:'同等产量按种子、汽油、科技点的所选顺序优先。'}),
+    configField('resourceField.fleetIds','可用舰队','multi',{catalog:'expeditionFleets',empty:'未选择，使用任意符合条件的空闲舰队'}),
+    configField('resourceField.petrolReserve','汽油保留量','number',{unit:'汽油',help:'每次出征费用读取游戏配置。0表示不保留。'}),
+  ]},
+  { id:'chipMine',title:'自动采集硅矿',category:'world',fields:[
+    configField('chipMine.enabled','自动采矿','switch',{help:'默认关闭。每次派一支空闲舰队，上一支到位或返回后才派下一支。只采所选等级，除补满用的初等硅矿外不会自动撤回；舰队在矿里期间不能参加货轮、城战等任务。奖励次数领满后不再派遣。'}),
+    configField('chipMine.qualities','硅矿等级','multi',{catalog:'chipMineQualities',empty:'请至少选择一种硅矿',help:'默认只采中等硅矿。同时选择时按所选顺序优先。'}),
+    configField('chipMine.occupyEmpty','有空位时直接占','switch',{help:'空位不用挑对手，也不占抢占次数。到达前若被别人先占，仍可能发生战斗。'}),
+    configField('chipMine.guildIds','优先抢占的联盟','multi',{catalog:'chipMineGuilds',load:'/api/settings/guilds',empty:'未选择',help:'没有空位时，先打这里勾选的联盟，从弱到强。需先连接账号才能读取名单；换赛季后请重新选择。本联盟永远不打。'}),
+    configField('chipMine.attackOthers','优先联盟打不了时打其他联盟','switch',{help:'默认关闭，只打上面勾选的联盟。开启后，勾选的联盟没有可打的对手时，再打其他联盟中战力更低的人。'}),
+    configField('chipMine.lowMineFallback','最后时间用初等硅矿补满','switch',{help:'默认关闭。平时只等所选等级的硅矿；按每支舰队 15 分钟 1 次推算，到本期重置前已经来不及吃满时，才派空闲舰队去初等硅矿。只要还来得及靠所选硅矿吃满，或次数已领满，就撤回在初等硅矿的舰队，手动派去的也会撤。'}),
+    configField('chipMine.recallBeforeWar','城战前撤回','switch',{help:'默认关闭。只影响“城战接续”勾选的舰队，且当天有本联盟的宣战。按实测路程（未知按 15 分钟）再提前 10 分钟撤回；开战前 1 小时到城战结束不派矿。'}),
+    configField('chipMine.cargoAfterWar','城战后先跟货轮','switch',{help:'默认关闭。每天城战结束后，只要今日货轮领奖次数没满，货轮勾选的舰队就先不派矿，留着跟货轮；领满或过了零点再去采矿。'}),
+    configField('chipMine.maxPowerPercent','对方战力上限','number',{unit:'%',help:'可填 1–150。填 90 表示只打战力不到我方九成的人；填 100 只打比我方低的；超过 100 时先把比我方低的打一遍，再用最强的空闲舰队去打略强的，例如 110 表示最多比我方高一成。'}),
+    configField('chipMine.attackIntervalMinutes','两次抢占间隔','number',{unit:'分钟',help:'先把打得过的人各打一遍；全都打输过就歇 30 分钟，再用最强的空闲舰队从头打。期间有空位会先去占。0 表示上一支结束后即可再打。'}),
+    configField('chipMine.dailyAttackLimit','每日抢占上限','number',{unit:'次',help:'0 表示用到游戏上限（每天 30 次）。'}),
+    configField('chipMine.maxFleets','同时采矿舰队数','number',{unit:'支',help:'手动派去硅矿的舰队也计算在内。建议至少留一支给货轮等任务。'}),
+    configField('chipMine.fleetIds','可用舰队','multi',{catalog:'expeditionFleets',empty:'未选择，使用任意符合条件的空闲舰队'}),
+    configField('chipMine.petrolReserve','汽油保留量','number',{unit:'汽油',help:'每次出征费用读取游戏配置。0表示不保留。'}),
+  ]},
   { id:'worldBoss',title:'世界Boss',category:'world',fields:[
     configField('worldBoss.enabled','每日首战自动派遣'),
     configField('worldBoss.fleetIds','首战可用舰队','multi',{catalog:'expeditionFleets',empty:'未选择，使用任意符合条件的空闲舰队',help:'每次仅派遣一队，遵守统一任务顺序和在途保护。'}),
@@ -281,6 +308,7 @@ const configGroups = [
   { id: 'runtime', title: '运行安排', category: 'runtime', fields: [
     configField('loop.rounds', '运行轮数', 'number', { unit: '轮', help: '0 表示持续运行。此值用于下次开始挂机。' }),
     configField('loop.everySeconds', '每轮间隔', 'number', { unit: '秒', help: '保存后下一轮使用新间隔。已有到期领奖与生产检查仍按游戏状态调度。' }),
+    configField('loop.autoReconnect', '网络断开后自动重连', 'switch', { help: '默认关闭。只用于持续挂机：网络中断后等 10 秒重连，仍失败则逐步延长到每 5 分钟一次。账号在别处登录把工具顶下线、登录被拒或手动停止时不会重连。重连会登录账号，要自己上号请先点“暂停托管”。' }),
     configField('loop.tasks', '领取主线、支线与成就'), configField('loop.dailies', '日常行动与钻石点金', 'switch', { help: '控制英雄免费/招募券招募、免费点金、竞技场、海盗日常、折扣店及钻石点金。开启本项不会单独触发消费：钻石点金还需开启基地中的付费点金及钻石总开关，并满足次数、余额和预算限制。' }), configField('loop.world', '基地生产与收取', 'switch', { help: '控制建筑、工厂、居民订单、农田、贸易港、漂浮物与采集船等基地动作，各分项开关仍有效。不是整个挂机的总开关；暂停全部托管请用页面的“暂停托管”。' }),
   ] },
 ];
@@ -291,6 +319,7 @@ function configSet(key, value) {
   configEditor.draft[group][field] = value;configEditor.previewSummary=null;
   if (key === 'farm.autoPlant' && value) configEditor.draft.farm.customPlant = false;
   if (key === 'farm.customPlant' && value) configEditor.draft.farm.autoPlant = false;
+  if (key === 'cityWar.fleetIds') { configEditor.draft.cityWar.fleetCities = configEditor.draft.cityWar.fleetCities.filter(row => value.includes(row.split('|')[0])); configEditor.fleetCitiesPaint?.(); }
   delete configEditor.errors[key];
   configEditor.widgets.get(key)?.clearError?.();configRenderUsage();
   if ($('config-preview-result').childNodes.length) clear($('config-preview-result')).append(el('p', 'config-help', '草稿已更改，请重新预览计划。'));
@@ -410,7 +439,7 @@ function configRender() {
     configLegacyGroups.set('schedule-' + (configGroups.length + index), id);
     let group = groups.find(item => item.id === id);
     if (!group) { group = { id, title, category: 'daily', fields: [] }; groups.push(group); }
-    for (const task of tasks.filter(task => task.group === name)) if (!group.fields.some(field => field.key === 'schedule.' + task.key)) group.fields.push(configField('schedule.' + task.key, task.label, 'switch', task.key === 'heroRecruitRewards' ? { help: '只领取本赛季已达标的英雄累计招募奖励，不消耗招募券或钻石。与藏品领奖分别控制，不受日常行动开关控制，暂停托管时停止。' } : {}));
+    for (const task of tasks.filter(task => task.group === name)) if (!group.fields.some(field => field.key === 'schedule.' + task.key)) group.fields.push(configField('schedule.' + task.key, task.label, 'switch', task.key === 'homeWorkshop' ? { help: '合成相同棋子、交齐料的订单，并用体力生产订单缺的棋子；每天自动领一次免费体力。不买体力、不花钻石，也不卖棋子。' } : task.key === 'heroRecruitRewards' ? { help: '只领取本赛季已达标的英雄累计招募奖励，不消耗招募券或钻石。与藏品领奖分别控制，不受日常行动开关控制，暂停托管时停止。' } : {}));
   });
   groups.find(g => g.id === 'rewards').title = '任务与领奖';
   const trialGroup = groups.find(g => g.id === 'daily-challenges');
@@ -537,6 +566,8 @@ function configRenderField(spec) {
       const line=el('div','config-dispatch-row');const label=({cityWar:'城战接续',pirateHunt:'单独启动的首杀',treasure:'巨轮普通参战',follow:'巨轮跟随',worldBoss:'世界Boss首战',radar:'联盟情报'})[value];line.append(el('span','config-order-num',String(index+1)),el('span','config-order-name',label));const actions=el('div','config-order-tools');
       for(const [offset,text] of [[-1,'上移'],[1,'下移']]){const button=configButton(text,()=>{const next=[...values];[next[index],next[index+offset]]=[next[index+offset],next[index]];configSet(spec.key,next);paint();});button.disabled=index+offset<0||index+offset>=values.length;button.setAttribute('aria-label',label+text);actions.append(button);}line.append(actions);control.append(line);
     });};paint();box.append(control);
+  } else if (spec.kind === 'fleetCities') {
+    control = configFleetCities(spec, id); box.append(control);
   } else if (spec.kind === 'priority') {
     control = configPriorityEditor(spec, id); box.append(control);
   } else if (spec.kind === 'crops') {
@@ -733,7 +764,7 @@ function configMultiselect(spec, id) {
   const more = configButton('显示更多选项', () => { limit += 120; paintList(); });
   const all = () => {
     const options = [...(configEditor.data.catalog[spec.catalog] ?? [])];
-    for (const value of configGet(spec.key)) if (!options.some(item => item.value === value)) options.unshift({ value, label: value + '（当前配置中未找到）' });
+    for (const value of configGet(spec.key)) if (!options.some(item => item.value === value)) options.unshift({ value, label: spec.load && !configEditor.data.catalog[spec.catalog] ? '联盟 ' + Number(BigInt(value) % 1000n) + ' 号' : value + '（当前配置中未找到）' });
     return options;
   };
   function paintSummary() {
@@ -759,14 +790,59 @@ function configMultiselect(spec, id) {
     count.textContent = '已选 ' + selected.size + ' 项 · 匹配 ' + matches.length + ' 项';
     more.hidden = matches.length <= limit; list.scrollTop = oldScroll;
   }
+  // 部分选项来自当前连接的区服，展开时读取一次。
+  async function loadOptions() {
+    if (!spec.load || configEditor.data.catalog[spec.catalog]) return;
+    const account = current, data = configEditor.data; let failure = '';
+    count.textContent = '正在读取…';
+    try { const reply = await call(spec.load); if (account !== current || data !== configEditor.data) return; data.catalog[spec.catalog] = reply.options; }
+    catch (error) { failure = error.message; }
+    if (!root.isConnected) return;
+    paintSummary(); paintList(); if (failure) count.textContent = failure;
+  }
   search.oninput = () => { limit = 120; paintList(); };
   root.ontoggle = () => {
-    if (root.open) { paintList(); configPlacePanel(root, panel); search.focus(); }
+    if (root.open) { paintList(); void loadOptions(); configPlacePanel(root, panel); search.focus(); }
     else root.classList.remove('open-up');
   };
   root.onkeydown = event => { if (event.key === 'Escape') { root.open = false; summary.focus(); event.stopPropagation(); } };
   foot.append(count, configButton('清空选择', () => { configSet(spec.key, []); paintSummary(); paintList(); }));
   panel.append(search, list, more, foot); root.append(panel); paintSummary(); return root;
+}
+
+function configFleetCities(spec, id) {
+  const root = el('div', 'config-fleet-cities'); root.id = id; root.tabIndex = -1; root.setAttribute('role', 'group'); root.setAttribute('aria-label', spec.label);
+  let status = '', loading = false;
+  async function load() {
+    const account = current, data = configEditor.data; loading = true; status = ''; paint();
+    try {
+      const reply = await call('/api/settings/war-cities');
+      if (account !== current || data !== configEditor.data) return;
+      data.warCities = reply.options; status = reply.options.length ? '本联盟今天宣战 ' + reply.options.length + ' 座城市。' : '今天还没有本联盟的宣战城市，宣战后再读取。';
+    } catch (error) { status = error.message; }
+    finally { loading = false; if (root.isConnected) paint(); }
+  }
+  function paint() {
+    clear(root);
+    const fleets = configGet('cityWar.fleetIds'), today = configEditor.data.warCities;
+    const list = el('ol', 'config-order-list');
+    for (const fleet of fleets) {
+      const name = (configEditor.data.catalog.expeditionFleets ?? []).find(item => item.value === fleet)?.label || fleet;
+      const chosen = configGet(spec.key).find(value => value.startsWith(fleet + '|'))?.split('|')[1] ?? '';
+      const row = el('li', 'config-order-row'), select = el('select', 'config-select'); select.setAttribute('aria-label', name + '进攻城市');
+      const options = [{ value: '', label: '自动选择' }, ...(today ?? [])];
+      if (!options.some(item => item.value === chosen)) options.push({ value: chosen, label: ((configEditor.data.catalog.cityTargets ?? []).find(item => item.value === chosen)?.label || chosen) + (today ? '（今天未宣战）' : '') });
+      for (const item of options) { const option = el('option', '', item.label); option.value = item.value; select.append(option); }
+      select.value = chosen;
+      select.onchange = () => { const rest = configGet(spec.key).filter(value => !value.startsWith(fleet + '|')); configSet(spec.key, select.value ? [...rest, fleet + '|' + select.value] : rest); };
+      row.append(el('span', 'config-order-name', name), select); list.append(row);
+    }
+    if (!fleets.length) list.append(el('li', 'config-empty', '请先选择城战参与舰队。'));
+    const button = configButton(loading ? '正在读取…' : '读取今日宣战城市', () => { void load(); }); button.disabled = loading;
+    const line = el('p', 'config-help', status || '先读取今日宣战城市，再为舰队选择。'); line.setAttribute('role', 'status');
+    root.append(list, button, line);
+  }
+  configEditor.fleetCitiesPaint = paint; paint(); return root;
 }
 
 function configPriorityEditor(spec, id) {
@@ -818,7 +894,7 @@ function configCropEditor(spec, id) {
       const remove = configButton('移除', () => { configSet(spec.key, configGet(spec.key).filter(item => item.id !== value.id)); paint(); }, 'remove'); remove.setAttribute('aria-label', '移除作物' + name);
       tools.append(quantity, up, down, remove); row.append(tools); list.append(row);
     });
-    if (!values.length) list.append(el('li', 'config-empty', '添加作物，设置备货数量，再调整种植顺序。'));
+    if (!values.length) list.append(el('li', 'config-empty', spec.empty || '添加作物，设置备货数量，再调整种植顺序。'));
     const add = el('div', 'config-add'); const select = el('select', 'config-select'); select.setAttribute('aria-label', '选择作物');
     const available = options.filter(item => !values.some(row => row.id === item.value));
     const blank = el('option', '', available.length ? '选择作物' : '已添加全部作物'); blank.value = ''; select.append(blank);
@@ -904,7 +980,7 @@ async function configPreview() {
   configBusy(true); configUpdateState(); $('config-preview').textContent = '读取真实状态…';
   try {
     const selected=scope.startsWith('module:')?configEditor.groups.get(scope.slice(7)):null;
-    const dedicated={treasure:'world',radar:'radar','fleet-dispatch':'fleetDispatch','pirate-sweep':'pirateSweep','pirate-hunt':'pirateHunt',worldBoss:'worldBoss',cityWar:'cityWar',forge:'forge',antique:'antique',heroes:'heroes',runtime:'runtime'};
+    const dedicated={treasure:'world',radar:'radar','fleet-dispatch':'fleetDispatch','pirate-sweep':'pirateSweep','pirate-hunt':'pirateHunt',worldBoss:'worldBoss',resourceField:'resourceField',chipMine:'chipMine',cityWar:'cityWar',forge:'forge',antique:'antique',heroes:'heroes',runtime:'runtime'};
     const runtime=await call('/api/loop');
     const source=selected?dedicated[selected.id]:scope;
     let data;

@@ -106,6 +106,7 @@ export const automationTasks = [
   ['freeGold', '免费点金', '日常', true],
   ['ticketRecruit', '英雄招募券单抽', '日常', false],
   ['arena', '竞技场挑战', '日常', false],
+  ['homeWorkshop', '家园工坊自动合成与交订单', '日常', false],
   ['trialSweep', '试炼每日首轮免费扫荡', '挑战', true],
   ['trialPaidSweep', '试炼钻石扫荡', '挑战', false],
   ['trialAdSweep', '试炼免广告扫荡', '挑战', false],

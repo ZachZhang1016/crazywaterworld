@@ -6,7 +6,7 @@ import { claimCollection, newbieView } from './collections.mjs';
 import { toNumber } from './client.mjs';
 import { campaignReportState, claimOpenRanks, openRankState, openRanks } from './pirate-board.mjs';
 import { claimReportRewards } from './missing-rewards.mjs';
-import { beginOrderMaterialSpend, cancelOrderMaterialSpend, confirmOrderMaterialSpends } from './order-reservations.mjs';
+import { beginOrderMaterialSpend, acknowledgeOrderMaterialSpend, cancelOrderMaterialSpend, confirmOrderMaterialSpends } from './order-reservations.mjs';
 import { riverActivity, edictPassActivity } from './seasonal-activities.mjs';
 import { claimFestivalRewards, claimWeeklyRewards, claimVipDaily, festivalRewardKeys, weeklyRewardKeys, festivalRewardState, snowballState,
   compassState, weekChargeState, weekHeroStarState, weekFreePackState, weekOrderState, vipDailyState, syncFestivalDay } from './free-rewards.mjs';
@@ -529,6 +529,7 @@ export async function runWeekOrder(client,config,settings,ledger,enabled,action,
       if(!result.randomRwdId||!after.gotRwdId?.includes(result.randomRwdId))throw Error('提交结果未确认');
     }
     ledger.confirm(ticket);
+    acknowledgeOrderMaterialSpend(materialSpend);
     return {message:buy?'已购买 '+item.name+' ×'+item.missing+'，花费 '+cost+' 钻石':'整单已提交'};
   }catch(error){
     if(error.prompt&&error.request===name+'Request'){

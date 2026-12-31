@@ -38,7 +38,7 @@ const kick = client => { live.delete(client); client.emit('fatal', { reason: 'SC
 const legacyReconnect = { enabled: true, baseSeconds: 1, maxSeconds: 1, maxAttempts: 0, kicked: 'retry', kickedMinutes: 1 };
 saveStore({ activeId: 'a', accounts: [{ id: 'a', url: 'ws://invalid.invalid', login: {}, automation: {
   enabled: false, everySeconds: 3600, reconnect: legacyReconnect, tasks: Object.fromEntries((await import('../src/automation.mjs')).automationTasks.map(t => [t.key, t.key === 'mail'])) } }] });
-const app = createConsole({ port: 0 });
+const app = createConsole({ port: 0, recoveryUnitMs: 5 });
 const waitFor = async (check, label) => {
   for (let i = 0; i < 100; i++) {
     if (check()) return;
@@ -119,8 +119,41 @@ try {
   assert.ok(!PAGE.includes('id="income-view"'));
   for (const route of ['/api/loop/reconnect', '/api/notify', '/api/notify/save', '/api/notify/test', '/api/income']) assert.equal(operationLabels[route], undefined, route);
 
+  // 主动开启“网络断开后自动重连”：只恢复网络掉线
+  const { loadAutomationSettings, saveAutomationSettings } = await import('../src/automation-settings.mjs');
+  const saved = loadAutomationSettings('a'); assert.equal(saved.settings.loop.autoReconnect, false, '默认不重连');
+  saved.settings.loop.autoReconnect = true; saved.settings.loop.everySeconds = 3600;
+  session().preferences = saveAutomationSettings('a', saved.settings, { revision: saved.revision }).settings;
+  await startAndConnect('开启重连后开始');
+  before = logins; loginError = new Error('socket error during login');
+  dropConnection(session().client);
+  await waitFor(() => logins >= before + 2, '登录仍失败时继续重试');
+  assert.equal(automation().enabled, true); loginError = null;
+  await waitFor(() => session().client?.connected && session().loop.running, '网络恢复后自动继续挂机');
+  before = logins; kick(session().client);
+  await assertStayedStopped(before, '开启重连后被顶号仍停止');
+  await startAndConnect('再次开始'); before = logins; loginError = Object.assign(new Error('login rejected'), { loginResponse: { result: 1 } });
+  dropConnection(session().client);
+  await waitFor(() => logins === before + 1 && !session().loop.running, '重连时登录被拒');
+  await assertStayedStopped(before + 1, '登录被拒后不再重连'); loginError = null;
+  for (const [stop, enabled] of [[() => post('/api/loop/stop?account=a', { confirm: true }), false], [() => post('/api/accounts/pause?account=a', { paused: true }), true]]) {
+    await startAndConnect('停止前'); before = logins; loginError = new Error('socket error during login');
+    dropConnection(session().client); await stop(); await session().loop.job; await sleep(400);
+    assert.equal(session().recovery, null); assert.ok(logins <= before + 1); before = logins; await sleep(300);
+    assert.equal(logins, before, '停止或暂停托管后取消重连'); assert.equal(automation().enabled, enabled); loginError = null;
+  }
+
+  // 被顶号后不抢回；用户点“恢复托管”才接着挂机。手动停止的不会被恢复托管重新开始。
+  const pause = paused => post('/api/accounts/pause?account=a', { paused });
+  await pause(false); if (session().loop.running) { await post('/api/loop/stop?account=a', { confirm: true }); await session().loop.job; }
+  await startAndConnect('顶号前'); before = logins; kick(session().client); await assertStayedStopped(before, '顶号后不抢回');
+  await pause(true); assert.equal(session().loop.running, false); await pause(false);
+  await waitFor(() => session().client?.connected && session().loop.running, '恢复托管后接着挂机'); assert.equal(automation().enabled, true);
+  await post('/api/loop/stop?account=a', { confirm: true }); await session().loop.job; await pause(true); await pause(false); await sleep(200);
+  assert.equal(session().loop.running, false, '手动停止后恢复托管不自动开始');
+
 } finally {
   await app.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }
-console.log('connection loss ok: stops without reconnect on drop, kick and login failure');
+console.log('connection loss ok: stops without reconnect by default; optional reconnect only recovers network drops');

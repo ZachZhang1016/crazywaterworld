@@ -68,6 +68,24 @@ await check('原生委任设为0时关闭所选舰队开关再立即接续', asy
   assert.equal(f.state.fleets[0].autoFight.isOn,false);assert.equal(result.results[0].status,'confirmed');
   assert.match(result.notes.join(' '),/已关闭原生委任/);
 });
+await check('按舰队指定城市：各打各的并停用委任，未宣战时改为自动选择', async () => {
+  const f=warForgeFixture(),s=warForgeSettings(),u=ledger();
+  f.state.war.declarations.push({attackGuildIdx:7,defenceGuildIdx:8,cityId:3});
+  s.cityWar.fleetIds=['1远征船','2远征船'];s.cityWar.fleetCities=['1远征船|1:3','2远征船|1:2'];
+  assert.deepEqual(validateSettings(s).cityWar.fleetCities,s.cityWar.fleetCities);
+  for(const fleet of f.state.fleets)fleet.autoFight={isOn:true,todayTimes:0};
+  assert.deepEqual((await warPlan(f,s)).nativeOffFleetIds,s.cityWar.fleetIds);
+  await warRun(f,s,u);
+  assert.deepEqual(f.client.writes.filter(r=>r.name==='MoveFleetsToCityRequest').map(r=>[r.body.buildingId[0],r.body.cityId]),[['1远征船',3],['2远征船',2]]);
+  assert.deepEqual(f.state.fleets.slice(0,2).map(x=>x.autoFight.isOn),[false,false]);
+  const g=warForgeFixture();s.cityWar.fleetIds=['1远征船'];s.cityWar.fleetCities=['1远征船|1:3'];g.state.fleets[0].autoFight={isOn:false,todayTimes:0};
+  let plan=await warPlan(g,s);assert.equal(plan.actions[0].cityId,2);assert.match(plan.notes.join(' '),/改为自动选择/);
+  s.cityWar.fleetCities=[];plan=await warPlan(g,s);assert.equal(plan.actions.length,1,'委任已在游戏里关闭时直接接续');
+  g.state.fleets[0].autoFight.isOn=true;assert.equal((await warPlan(g,s)).actions.length,0);
+  for(const bad of [['1远征船|1:3','1远征船|1:2'],['1远征船'],['x|1:2']]){s.cityWar.fleetCities=bad;assert.throws(()=>validateSettings(s),/一座/);}
+  const old=defaultSettings();delete old.cityWar.fleetCities;delete old.loop.autoReconnect;
+  const imported=importAutomationSettings({format:'crazywaterworld-automation',version:1,settings:old});assert.deepEqual(imported.cityWar.fleetCities,[]);assert.equal(imported.loop.autoReconnect,false);
+});
 await check('原生委任设为N时先用满N次再关闭开关接续，超过VIP额度按VIP', async () => {
   const f=warForgeFixture(),s=warForgeSettings(),u=ledger();s.cityWar.fleetIds=['1远征船'];s.cityWar.nativeCommissionLimit=2;
   f.state.fleets[0].autoFight={isOn:true,todayTimes:1};
