@@ -1,5 +1,6 @@
 // 自动采集硅矿：先占空位；没有空位时抢战力低于我方舰队的采集位，优先名单内联盟，可选再打其他联盟，一次一支。
 // 先把打得过的人各打一遍，全打输过就歇 30 分钟再从头打；有空位随时先占。
+// 本赛季赢过的人留到最后，其他人都打不过才再打；名单内联盟不受此限。区服编号含赛季号，换赛季后记录自然从零开始。
 // 可选在重置前按时间推算：剩余奖励次数靠中高矿吃不满时，才派舰队去初等硅矿补。
 import crypto from 'node:crypto';
 import { exactAutomationId } from './automation-policy.mjs';
@@ -28,6 +29,8 @@ const targetOf = slot => slot.guildIdx + ':' + slot.nickname;
 const recordKey = (worldId, slot, buildingId) => 'chip-mine:' + worldId + ':' + slot.grid + ':' + (slot.low ? 'L' + parseInt(buildingId, 10) : slot.attack ? 'T' + crypto.createHash('sha256').update(targetOf(slot)).digest('hex').slice(0, 20) : slot.index);
 // 归队前没有采集过算打输；当天更早的次数由同一对手的新记录带着。
 const recordLosses = (record, now) => !record?.details?.attack || beijingDay(record.details.sentAt) !== beijingDay(now) ? 0 : (record.details.losses ?? 0) + (record.details.returned && !record.details.mined ? 1 : 0);
+// 本赛季赢过几次：同一对手再次出手时由新记录带着。
+export const recordWins = record => record?.details?.attack ? (record.details.wins ?? 0) + (record.details.mined ? 1 : 0) : 0;
 export const guildIndex = id => Number(BigInt(id) % 1000n);
 
 export async function readChipMines(client, config, player, settings, ledger, { reservedFleetIds = [] } = {}) {
@@ -159,13 +162,16 @@ export async function readChipMines(client, config, player, settings, ledger, { 
   const lost = new Map();
   for (const r of records) if (r.details.attack) lost.set(r.details.target, (lost.get(r.details.target) ?? 0) + recordLosses(r, state.checkedAt));
   const losses = slot => lost.get(targetOf(slot)) ?? 0;
+  const won = new Map();
+  for (const r of records) if (recordWins(r)) won.set(r.details.target, (won.get(r.details.target) ?? 0) + recordWins(r));
+  const spared = slot => preferred.has(slot.guildIdx) ? 0 : won.get(targetOf(slot)) ?? 0;
   // 相邻间隔不足 30 分钟的败仗算同一轮；这一轮输过的人，等最后一仗过去 30 分钟才重打。
   const defeats = records.filter(r => r.details.attack && r.details.returned && !r.details.mined).map(r => ({ target: r.details.target, at: r.details.sentAt + (r.details.travel ?? 0) })).sort((a, b) => b.at - a.at);
   const lostNow = new Set(), nextRound = (defeats[0]?.at ?? 0) + ROUND_REST_SECONDS;
   for (let i = 0, last = state.checkedAt; i < defeats.length && last - defeats[i].at < ROUND_REST_SECONDS; last = defeats[i++].at) lostNow.add(defeats[i].target);
   const empty = state.slots.find(s => !s.attack);
   const choose = (slot, fleet) => {
-    state.next = { slot, buildingId: fleet.buildingId, power: fleet.power, label: '自动采矿 · ' + fleet.buildingId + (slot.attack ? ' 抢占 ' : ' 前往 ') + slot.name + ' ' + (slot.index + 1) + ' 号位' + (slot.attack ? '（' + slot.guild + ' ' + slot.nickname + '，战力 ' + slot.power + '，我方 ' + fleet.power + (losses(slot) ? '，今日第 ' + (losses(slot) + 1) + ' 次打' : '') + '）' : '（空位）') };
+    state.next = { slot, buildingId: fleet.buildingId, power: fleet.power, label: '自动采矿 · ' + fleet.buildingId + (slot.attack ? ' 抢占 ' : ' 前往 ') + slot.name + ' ' + (slot.index + 1) + ' 号位' + (slot.attack ? '（' + slot.guild + ' ' + slot.nickname + '，战力 ' + slot.power + '，我方 ' + fleet.power + (losses(slot) ? '，今日第 ' + (losses(slot) + 1) + ' 次打' : '') + (spared(slot) ? '，本赛季赢过，其他人都打不过才再打' : '') + '）' : '（空位）') };
     return state;
   };
   // 空位谁都能来抢，派最强的空闲舰队才守得住。
@@ -193,8 +199,8 @@ export async function readChipMines(client, config, player, settings, ledger, { 
   const strongest = idle.at(-1), limit = p.maxPowerPercent / 100;
   const reachable = targets.filter(s => (limit > 1 || s.power < strongest.power) && s.power <= strongest.power * limit);
   if (!reachable.length) return fallback('可抢占的占位者战力都不低于设定比例（' + p.maxPowerPercent + '%）');
-  // 这一轮没输过的先打：先战力更低的，再略强的。同一档内优先名单内联盟，再从弱到强。
-  const [slot] = reachable.filter(s => !lostNow.has(targetOf(s))).sort((a, b) => losses(a) - losses(b) || (a.power >= strongest.power) - (b.power >= strongest.power)
+  // 本赛季赢过的排在最后，赢得少的先打。其余这一轮没输过的先打：先战力更低的，再略强的。同一档内优先名单内联盟，再从弱到强。
+  const [slot] = reachable.filter(s => !lostNow.has(targetOf(s))).sort((a, b) => spared(a) - spared(b) || losses(a) - losses(b) || (a.power >= strongest.power) - (b.power >= strongest.power)
     || preferred.has(b.guildIdx) - preferred.has(a.guildIdx) || a.power - b.power);
   if (!slot) return fallback('打得到的对手都打输过，' + new Date((nextRound + 28800) * 1000).toISOString().slice(11, 16) + ' 起从头再打；中矿有空位会先去占');
   // 第一次用打得过的舰队里最弱的一支，强队留给其他任务；重打或对手略强时用最强的空闲舰队。
@@ -223,12 +229,15 @@ export async function runChipMines(client, config, player, { getSettings, ledger
     return fresh;
   }
   const key = recordKey(fresh.worldId, slot, buildingId), p = settings.chipMine;
-  const carried = slot.attack ? recordLosses(ledger.keyRecords()[key], fresh.checkedAt) : 0;
+  const carried = slot.attack ? recordLosses(ledger.keyRecords()[key], fresh.checkedAt) : 0, wins = slot.attack ? recordWins(ledger.keyRecords()[key]) : 0;
   if (ledger.hasKey(key)) ledger.releaseCompletedKey(key);
-  // 对手记录只在当天有用，隔天清掉，避免账本越积越多。
-  for (const [old, r] of Object.entries(recordsInWorld(ledger.keyRecords(), fresh.worldId))) if (/^chip-mine:\d+:\d+:T/.test(old) && r.confirmed && r.details?.returned && beijingDay(r.details.sentAt) < beijingDay(fresh.checkedAt) - 1) ledger.releaseCompletedKey(old);
+  // 没赢过的对手隔天清掉，赢过的留到换赛季，避免账本越积越多。
+  for (const [old, r] of Object.entries(ledger.keyRecords())) {
+    const world = /^chip-mine:(\d+):\d+:T/.exec(old)?.[1];
+    if (world && r.confirmed && r.details?.returned && beijingDay(r.details.sentAt) < beijingDay(fresh.checkedAt) - 1 && (world !== fresh.worldId || !recordWins(r))) ledger.releaseCompletedKey(old);
+  }
   const ticket = ledger.reserve({ chipMinePetrol: fresh.cost, ...(slot.attack ? { chipMineAttacks: 1 } : {}) }, slot.attack && p.dailyAttackLimit ? { chipMineAttacks: p.dailyAttackLimit } : {}, {},
-    { uniqueKey: key, details: { kind: 'chipMine', buildingId, grid: slot.grid, index: slot.index, attack: slot.attack, ...(slot.attack ? { target: targetOf(slot), guild: slot.guild, power: slot.power, own: fresh.next.power, ...(carried ? { losses: carried } : {}) } : {}), ...(slot.low ? { low: true } : {}), sentAt: fresh.checkedAt } });
+    { uniqueKey: key, details: { kind: 'chipMine', buildingId, grid: slot.grid, index: slot.index, attack: slot.attack, ...(slot.attack ? { target: targetOf(slot), guild: slot.guild, power: slot.power, own: fresh.next.power, ...(carried ? { losses: carried } : {}), ...(wins ? { wins } : {}) } : {}), ...(slot.low ? { low: true } : {}), sentAt: fresh.checkedAt } });
   try {
     await client.sendWatch(REQUEST, { gridId: slot.grid, index: slot.index, fleetId: buildingId }, { window: 600 });
     const own = await client.request('MyFleetsRequest', {}, 'MyFleetsResponse', 8000);

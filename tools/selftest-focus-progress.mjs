@@ -58,6 +58,9 @@ assert.equal(currentWork(v.data, { settings, config, mineReason: '旧原因', ru
   const records = { a: fight('1:甲:乙', at(14), { returned: true, losses: 1, guild: '惊鸿', power: 2504442044, own: 2628400862 }), b: fight('6:丙', at(14, 30), { mined: true }), c: fight('5:丁', at(13), { returned: true }), d: fight('1:旧', at(-2), { returned: true }) };
   const text = focusProgress(v.data, { settings, config, player: {}, records, now }).find(r => r.key === 'mine').lines.join('｜');
   assert.match(text, /今日抢过 3 人，最近：｜14:30 1 队 打 丙（6 号联盟）：打赢，占到位｜14:00 1 队 打 甲:乙（惊鸿，25\.0 亿，我方 26\.3 亿）：打输（今日第 2 次输）｜13:00 1 队 打 丁（5 号联盟）：打输/); assert.doesNotMatch(text, /旧/);
+  records.e = fight('5:戊', at(-30), { mined: true, returned: true, wins: 1 });
+  const mine = structuredClone(settings); mine.chipMine.guildIds = ['1001006'];
+  assert.match(focusProgress(v.data, { settings: mine, config, player: {}, records, now }).find(r => r.key === 'mine').lines.join('｜'), /本赛季赢过，别人都打不过才再打：戊 ×2｜本赛季赢过的优先联盟，照常打：丙$/);
 }
 const protocol = loadProtocol(); for (const n of ['ChipMineReward', 'ChipMineList', 'MyFleets', 'WarDeclaration', 'TreasureLootStats', 'WeekOrderInfo', 'WeekInfo', 'AllItem', 'OnWater']) assert.equal(typeof protocol[n + 'Response'], 'function', n);
 console.log('总览重点进度专项通过');

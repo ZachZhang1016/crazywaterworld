@@ -120,6 +120,20 @@ await test('先把更弱的各打一遍（优先联盟在前），再打略强�
   f.state.positions[3] = holder(3, 7, 50); f.age(86400); assert.deepEqual([(await f.read()).next.slot.index, (await f.read()).next.buildingId], [1, '1远征船'], '次日重新计算');
   f.age(86400); await f.run(); assert.equal(Object.keys(f.ledger.keyRecords()).length, 1, '隔天的对手记录已清理');
 });
+await test('本赛季赢过的其他联盟的人留到最后，别人都打不过才再打；优先联盟照打；换赛季重新记', async () => {
+  const f = fixture({ powers: [1000], positions: [holder(0, 9, 100), holder(1, 9, 300), holder(2, 9, 1050), holder(3, 7, 50)], set: { guildIds: ['1001008'], attackOthers: true, maxPowerPercent: 110, attackIntervalMinutes: 0 } });
+  const fight = async win => { await f.run(); const index = sent(f).at(-1)[1]; if (win) { f.mine(1); await f.read(); } f.home(1); f.age(10); await f.read(); return index; };
+  assert.equal(await fight(true), 0); assert.equal(await fight(true), 1, '赢过的不接着打'); assert.equal(await fight(false), 2, '略强但没赢过的也排在赢过的前面');
+  assert.equal(await fight(true), 0, '别人都打不过才再打，不用等 30 分钟'); assert.match(f.output.filter(e => /抢占/.test(e.label)).at(-1).label, /本赛季赢过，其他人都打不过才再打/);
+  assert.equal((await f.read()).next.slot.index, 1, '赢得少的先打');
+  f.age(3 * 86400); f.state.positions[2] = holder(2, 9, 500, '新来的'); assert.equal(await fight(true), 2, '隔几天仍记得，先打没赢过的'); assert.equal((await f.read()).next.slot.index, 1);
+  f.state.positions[0] = holder(0, 8, 900); assert.equal(await fight(true), 0); assert.equal((await f.read()).next.slot.index, 0, '优先联盟赢过也照常先打');
+  const old = Object.keys(f.ledger.keyRecords()).length; assert(old >= 4); f.age(3 * 86400);
+  const next = { ...player, worldId: 1002001, guildId: '1002007' }; f.settings.chipMine.guildIds = [];
+  f.state.positions = [holder(0, 9, 100), holder(1, 9, 300), holder(2, 7, 50), holder(3, 7, 50)];
+  await runChipMines(f.client, config, next, { getSettings: () => f.settings, ledger: f.ledger, report: e => f.output.push(e) });
+  assert.equal(sent(f).at(-1)[1], 0, '新赛季重新开始'); assert.equal(Object.keys(f.ledger.keyRecords()).length, 1, '上赛季记录已清理');
+});
 await test('结果未知保留舰队、汽油和次数且不再派；明确拒绝退回；每日上限生效', async () => {
   const f = fixture({ mode: 'unknown' });
   await f.run(); assert.equal(f.ledger.pendingCounters().chipMinePetrol, 500);
@@ -179,4 +193,4 @@ await test('联盟名单不含本盟；旧设置和旧导出默认关闭，配�
   for (const bad of [{ qualities: ['BLUE'] }, { guildIds: ['甲盟'] }, { enabled: true, occupyEmpty: false }]) { const s = defaultSettings(); Object.assign(s.chipMine, bad); assert.throws(() => validateSettings(s)); }
 });
 fs.rmSync(dir, { recursive: true, force: true });
-console.log('自动采矿专项 ' + passed + '/14 通过');
+console.log('自动采矿专项 ' + passed + '/15 通过');

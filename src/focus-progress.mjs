@@ -1,4 +1,5 @@
 // 总览“重点进度”：只整理挂机已经收到的回包，不发请求。推算只用服务器给的次数和时间，数据缺失就写“未同步”。
+import { guildIndex, recordWins } from './chip-mine-auto.mjs';
 import { exactAutomationId } from './automation-policy.mjs';
 import { displayMaterial } from './config.mjs';
 import { normalize } from './worlds.mjs';
@@ -54,6 +55,16 @@ function fightLines(records, now) {
     return clockText(d.sentAt, now) + ' ' + fleetName(d.buildingId) + ' 打 ' + d.target.slice(at + 1) + '（' + (d.guild ?? d.target.slice(0, at) + ' 号联盟') + (d.power ? '，' + powerText(d.power) + '，我方 ' + powerText(d.own) : '') + '）：' + result(d); })];
 }
 
+// 本赛季抢占赢过的人；优先联盟照常打，不受“留到最后”限制。
+function wonLines(records, guildIds, worldId) {
+  const preferred = new Set(guildIds.map(guildIndex)), won = new Map();
+  for (const [key, r] of Object.entries(records)) if (!(worldId && key.startsWith('chip-mine:') && key.split(':')[1] !== String(worldId)) && r.details?.kind === 'chipMine' && r.details.target && recordWins(r)) won.set(r.details.target, (won.get(r.details.target) ?? 0) + recordWins(r));
+  const names = keep => [...won].filter(([target]) => preferred.has(parseInt(target, 10)) === keep).sort((a, b) => b[1] - a[1]).map(([target, n]) => target.slice(target.indexOf(':') + 1) + (n > 1 ? ' ×' + n : ''));
+  const text = list => list.slice(0, 12).join('、') + (list.length > 12 ? ' 等 ' + list.length + ' 人' : '');
+  const last = names(false), always = names(true);
+  return [last.length && '本赛季赢过，别人都打不过才再打：' + text(last), always.length && '本赛季赢过的优先联盟，照常打：' + text(always)].filter(Boolean);
+}
+
 export function focusProgress(data, { settings, config, player, usage = { counters: {} }, records = {}, now }) {
   if (!data || !settings) return [];
   const get = name => data.get(name)?.body, out = [];
@@ -106,7 +117,7 @@ export function focusProgress(data, { settings, config, player, usage = { counte
           if (!times) state = 'warn';
         }
       }
-      lines.push(...fightLines(records, now));
+      lines.push(...fightLines(records, now), ...wonLines(records, settings.chipMine.guildIds, exactAutomationId(player?.worldId)));
       push('mine', '采矿（本期）', used + '/' + max + ' 次', used / max, lines, state);
     }
   }

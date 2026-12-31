@@ -287,7 +287,7 @@ const configGroups = [
     configField('chipMine.qualities','硅矿等级','multi',{catalog:'chipMineQualities',empty:'请至少选择一种硅矿',help:'默认只采中等硅矿。同时选择时按所选顺序优先。'}),
     configField('chipMine.occupyEmpty','有空位时直接占','switch',{help:'空位不用挑对手，也不占抢占次数。到达前若被别人先占，仍可能发生战斗。'}),
     configField('chipMine.guildIds','优先抢占的联盟','multi',{catalog:'chipMineGuilds',load:'/api/settings/guilds',empty:'未选择',help:'没有空位时，先打这里勾选的联盟，从弱到强。需先连接账号才能读取名单；换赛季后请重新选择。本联盟永远不打。'}),
-    configField('chipMine.attackOthers','优先联盟打不了时打其他联盟','switch',{help:'默认关闭，只打上面勾选的联盟。开启后，勾选的联盟没有可打的对手时，再打其他联盟中战力更低的人。'}),
+    configField('chipMine.attackOthers','优先联盟打不了时打其他联盟','switch',{help:'默认关闭，只打上面勾选的联盟。开启后，勾选的联盟没有可打的对手时，再打其他联盟中战力更低的人。其他联盟的人本赛季赢过一次后就先不打，等别人都打不过才再打；上面勾选的联盟不受此限。'}),
     configField('chipMine.lowMineFallback','最后时间用初等硅矿补满','switch',{help:'默认关闭。平时只等所选等级的硅矿；按每支舰队 15 分钟 1 次推算，到本期重置前已经来不及吃满时，才派空闲舰队去初等硅矿。只要还来得及靠所选硅矿吃满，或次数已领满，就撤回在初等硅矿的舰队，手动派去的也会撤。'}),
     configField('chipMine.recallBeforeWar','城战前撤回','switch',{help:'默认关闭。只影响“城战接续”勾选的舰队，且当天有本联盟的宣战。按实测路程（未知按 15 分钟）再提前 10 分钟撤回；开战前 1 小时到城战结束不派矿。'}),
     configField('chipMine.cargoAfterWar','城战后先跟货轮','switch',{help:'默认关闭。每天城战结束后，只要今日货轮领奖次数没满，货轮勾选的舰队就先不派矿，留着跟货轮；领满或过了零点再去采矿。'}),
