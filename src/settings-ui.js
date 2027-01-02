@@ -53,6 +53,8 @@ const configGroups = [
   ]},
   {id:'merchant-week',title:'周期 · 海商王',category:'daily',fields:[
     configField('schedule.merchantTrade','根据商情自动走商','switch',{help:'周期活动。在贸易时段读取本港报价、船舱和联盟紧缺货情报，先买本港跌幅最大的可购商品，售罄时顺延，同跌幅优先整船折价金额较高的货物，再按所持商品找紧缺城池；无匹配商情时持货等待，到港有盈利才卖，再从当地选货。'}),
+    configField('eventActions.merchantShipLevel','商船自动升到','choice',{numeric:true,options:[[1,'不升级'],[2,'2 级'],[3,'3 级'],[4,'4 级'],[5,'5 级（满级）']],help:'累计利润达标就用钻石升下一级，提高载重和利润加成。费用逐级增加，目前为 300、600、1200、2000 钻，共 4100。需打开钻石消耗总开关，并受每日钻石上限限制。商船等级每期结束清零。'}),
+    configField('eventActions.merchantSpeed','航行中自动用商会指针','switch',{help:'每枚缩短 30 分钟航行。只用已有的，不花钻石购买。'}),
     configField('schedule.merchantRewards','领取战令、利润和联盟奖励','switch',{help:'按本期利润、战令分数、联盟任务进度和当日商情贡献领取已达成档。'}),
   ]},
   {id:'side-rewards',title:'漫剧 · 擂台赛 · 赛季宝箱',category:'daily',fields:[
@@ -188,6 +190,9 @@ const configGroups = [
     configField('treasure.autoRepair', '耐久不足自动维修', 'switch', { help: '有符合条件的货轮时，按服务器报价普通维修至满耐久，完成后重新检查目标再派。不会使用钻石或加速维修。' }),
     configField('treasure.maxRepairCost', '单次维修汽油上限', 'number', { when: d => d.treasure.autoRepair, unit: '汽油', help: '0表示不限单次费用；非零上限超过时跳过，不分段修理。' }),
     configField('treasure.dailyRepairPetrolLimit', '每日维修汽油上限', 'number', { when: d => d.treasure.autoRepair, unit: '汽油', help: '0表示不限制每日维修费用；只计算巨轮普通维修，出征仍受每日出征上限和汽油保留量限制。未知维修结果继续占用预算。' }),
+    configField('treasure.speedUpOwned', '去本盟万吨时加速行军', 'switch', { help: '只在目标万吨货轮已被本联盟占领时，用钻石给在途舰队加速；无人占领或其他联盟占领时不加速，中型货轮也不加速。每次费用读取游戏配置（目前 30 钻石），让剩余时间减半。还需打开钻石消耗总开关。' }),
+    configField('treasure.speedUpPerTrip', '每趟最多加速', 'number', { when: d => d.treasure.speedUpOwned, unit: '次', help: '每支舰队每趟最多加速几次。剩余不足 20 秒时不再加速。' }),
+    configField('treasure.speedUpDailyDiamonds', '每日加速钻石上限', 'number', { when: d => d.treasure.speedUpOwned, unit: '钻石', help: '只计算万吨行军加速，同时受全局每日钻石使用量和保留阈值限制。0 表示不加速。' }),
     configField('treasure.petrolReserve', '出征后保留汽油', 'number', { unit: '汽油', help: '每支舰队的出征费用读取游戏配置。结果未确认的派遣仍保留汽油预算。' }),
     configField('treasure.maxProgress', '巨轮整体进度阈值', 'number', { unit: '%', help: '货轮达到此占领进度后不再派遣，减少临近结束时白跑。' }),
     configField('treasure.personalProgressLimit', '个人进度上限', 'number', { unit: '%', help: '本人在单艘货轮的实际占领进度达到上限后，不再新派遣或为该货轮备战维修，反复攻占也不例外。0表示禁止新派遣。只读取实际个人进度，查询失败先等待核对；已出发、排队或驻守的舰队不会被强制召回。' }),
@@ -241,6 +246,13 @@ const configGroups = [
   ] },
   { id: 'guild-orders', title: '联盟订单', category: 'world', fields: [
     configField('schedule.guildOrders', '自动提交联盟订单', 'switch', { help: '每轮最多提交一单，仅使用现有材料并预留其他订单用料。默认关闭。' }),
+  ] },
+  { id: 'guildAid', title: '帮盟友送材料', category: 'world', fields: [
+    configField('schedule.guildAidHelp', '响应联盟互助', 'switch', { help: '自动把盟友求助的材料送出去，功勋高的先送；先留足周订单、贸易港和居民订单的用料。' }),
+    configField('guildAid.skipItems', '不送的材料', 'multi', { catalog: 'materials', empty: '未选择，不排除任何材料' }),
+    configField('guildAid.skipSeedMaterials', '不送要用种子的材料', 'switch', { help: '包括种子、作物，以及配方里（含半成品）用到作物的材料，例如橡胶圈。' }),
+    configField('guildAid.minMerit', '最低功勋', 'number', { unit: '功勋', help: '按足额功勋判断，低于此值不送；查不到功勋的材料也不送。金锭约 415。0 表示不限。' }),
+    configField('guildAid.dailyLimit', '每天自动帮忙上限', 'number', { unit: '次', help: '游戏每天前 50 次帮忙给足额功勋，51–100 次为 25%，101–200 次为 5%，之后没有。想留 20 次足额自己用就填 30。只计算工具送出的次数；设了上限或最低功勋时，发现功勋打折当天就停。0 表示不限。' }),
   ] },
   { id: 'equipment-legacy', title: '装备制造原有规则', category: 'heroes', fields: [
     configField('schedule.equipmentCollect', '领取完工装备', 'switch', { help: '保留原挂机设置。开启装备自动锻造后，由锻造模块统一领取。' }),
@@ -439,7 +451,7 @@ function configRender() {
     configLegacyGroups.set('schedule-' + (configGroups.length + index), id);
     let group = groups.find(item => item.id === id);
     if (!group) { group = { id, title, category: 'daily', fields: [] }; groups.push(group); }
-    for (const task of tasks.filter(task => task.group === name)) if (!group.fields.some(field => field.key === 'schedule.' + task.key)) group.fields.push(configField('schedule.' + task.key, task.label, 'switch', task.key === 'homeWorkshop' ? { help: '合成相同棋子、交齐料的订单，并用体力生产订单缺的棋子；每天自动领一次免费体力。不买体力、不花钻石，也不卖棋子。' } : task.key === 'heroRecruitRewards' ? { help: '只领取本赛季已达标的英雄累计招募奖励，不消耗招募券或钻石。与藏品领奖分别控制，不受日常行动开关控制，暂停托管时停止。' } : {}));
+    for (const task of tasks.filter(task => task.group === name)) if (!group.fields.some(field => field.key === 'schedule.' + task.key)) group.fields.push(configField('schedule.' + task.key, task.label, 'switch', task.key === 'guildAidAsk' ? { help: '每天向盟友发布 5 次求助，做满每日任务；要的是手头最少的材料，不花资源。盟友响应后自动领取。' } : task.key === 'guildOrders' ? { help: '就是游戏里的“为联盟城市募兵”：用订单要的材料给推荐城市募兵，换功勋和每日任务进度。会先留足周订单、贸易港和居民订单的用料。' } : task.key === 'homeWorkshop' ? { help: '合成相同棋子、交齐料的订单，并用体力生产订单缺的棋子；每天自动领一次免费体力。不买体力、不花钻石，也不卖棋子。' } : task.key === 'heroRecruitRewards' ? { help: '只领取本赛季已达标的英雄累计招募奖励，不消耗招募券或钻石。与藏品领奖分别控制，不受日常行动开关控制，暂停托管时停止。' } : {}));
   });
   groups.find(g => g.id === 'rewards').title = '任务与领奖';
   const trialGroup = groups.find(g => g.id === 'daily-challenges');

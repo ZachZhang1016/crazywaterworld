@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createTraceLog } from '../src/trace-log.mjs';
+import { createTraceLog, jsonPrefix } from '../src/trace-log.mjs';
+
+// 截断文本必须与原写法逐字相同，海盗首杀恢复要靠它解析。
+class Row { constructor() { this.a = 1; this.skip = undefined; this.fn = () => 1; } }
+Row.prototype.inherited = 9;
+const samples = [{}, [], null, 5, '字"\n', new Row(), [undefined, () => 1, null, NaN], { d: new Date(0), n: { x: [1, [2, { y: '引"号' }]] }, u: undefined, z: false },
+  { b: Buffer.from('abc'), t: new Uint8Array([1, 2]) }, { s: '😀'.repeat(300) }, { rows: Array.from({ length: 500 }, (_, i) => ({ uid: { low: i, high: 1, unsigned: false }, name: '玩家' + i })) }];
+for (const value of samples) for (const limit of [1, 7, 50, 400]) assert.equal(jsonPrefix(value, limit), JSON.stringify(value).slice(0, limit));
+let touched = 0;
+jsonPrefix(Array.from({ length: 10000 }, () => ({ get v() { touched++; return 1; } })), 400);
+assert(touched < 300, '写够长度后不再遍历剩余内容');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-trace-log-'));
 const file = path.join(dir, 'protocol.log');

@@ -5,6 +5,7 @@ import {
   clock,
   dayOf,
   hasReward,
+  itemBalance,
   moduleOpen,
   natural,
   positive,
@@ -151,7 +152,9 @@ export function planMerchant(config, event, state, market, radar, time, visited 
       label: '买入' + cfg.itemName + ' ×' + count + '，单价 ' + offer.price
     });
   }
-  buys.sort((a, b) => b.discount - a.discount || b.estimate - a.estimate || a.goodsId - b.goodsId);
+  // 有港口紧缺的货才有明确去处，先从这些货里选；再按本金和舱位能装的整船差价排序。
+  const demanded = (buy) => reachable.some((r) => r.rareGoodsId === buy.goodsId);
+  buys.sort((a, b) => demanded(b) - demanded(a) || b.estimate - a.estimate || b.discount - a.discount || a.goodsId - b.goodsId);
   if (buys.length) return buys[0];
   if (!player.coins) return wait('商会币不足，等待补充');
   return wait('本港暂无可买的折价货，留港等待报价更新');
@@ -171,7 +174,10 @@ function visitedPorts(ledger, scope, epoch) {
 
 async function readMerchantPlan(config, event, state, time, ask, visited) {
   let radar = { radar: [] };
-  if (state.player?.goods?.length) {
+  if (!state.player?.goods?.length) {
+    // 空船时商情只影响选货顺序，读不到就按整船差价选。
+    try { const reply = await ask('TradeGuildRadar'); if (Array.isArray(reply?.radar)) radar = reply; } catch { /* 按整船差价选货 */ }
+  } else {
     try { radar = await ask('TradeGuildRadar'); }
     catch { return { kind: 'wait', reason: '商情未同步，等待更新' }; }
     if (!Array.isArray(radar?.radar)) return { kind: 'wait', reason: '商情未同步，等待更新' };
@@ -222,6 +228,9 @@ const samePlan = (a, b) =>
   ['city', 'destination', 'goodsId', 'pid', 'count', 'price'].every((k) => a[k] === b[k]);
 function actionMatched(e, s) {
   if (!s?.cargo || !Array.isArray(s.goods)) return false;
+  if (e.request === 'TradeCargoUpgradeRequest') return s.cargo.cargoLv >= e.level;
+  if (e.request === 'TradeSpeedRequest')
+    return s.cargo.cityId === e.destination || s.cargo.moveEndTime < e.endTime;
   if (e.request === 'TradeBuyRequest')
     return s.coins === e.coins && quantity(s, e.goodsId, e.city) >= e.owned;
   if (e.request === 'TradeSellRequest')
@@ -230,6 +239,55 @@ function actionMatched(e, s) {
     s.cargo.cityId === e.destination ||
     (s.cargo.moveToCityId === e.destination && s.cargo.moveEndTime >= e.start)
   );
+}
+
+const RUBY = 4; // AllResource 的资源编号
+const SPEED_ITEM = '海商王加速';
+
+// 利润达标就升下一级。钻石同时受总开关、每日上限和保留量限制；本期不会再卖货时不升。
+export function planShipUpgrade(config, event, state, time, options = {}) {
+  const level = state.cargo?.cargoLv, target = options.merchantShipLevel ?? 1;
+  if (!positive(level) || level >= target || !natural(state.player?.profit) || !Array.isArray(state.player.goods)) return null;
+  const next = table(config, 'TradeShipCfg').find((s) => s.lv === level + 1);
+  if (!next || !positive(next.upMoney) || next.upCost?.[0] !== 'RUBY' || !positive(next.upCost[1])) return null;
+  if (state.player.profit < next.upMoney) return null;
+  const arrival = time + Number(param(config, '海商王行驶时间')) * 60;
+  const canSell = state.player.goods.length || tradingHours(config, arrival) || dayOf(time) < dayOf(event.endTime - 1);
+  return canSell ? { level: next.lv, cost: next.upCost[1] } : null;
+}
+
+// 余下不足 5 分钟才补满一枚，避免为零头多用；只用已有的，不购买。
+export function speedCount(config, cargo, have, time) {
+  const seconds = Number(param(config, '海商王加速时长')) * 60, left = cargo.moveEndTime - time;
+  return positive(seconds) && left > 0 ? Math.min(have, Math.floor((left + 300) / seconds)) : 0;
+}
+
+async function upgradeShip(client, config, ctx, { info, plan, common }) {
+  const settings = ctx.settings?.();
+  const label = '商船升到 ' + plan.level + ' 级，花费 ' + plan.cost + ' 钻石';
+  const skip = (reason) => { ctx.report({ label, skipped: true, reason: label + '：' + reason }); return false; };
+  if (!settings?.resources.allowDiamonds) return skip('钻石消耗总开关已关闭');
+  if (!ctx.ledger) return skip('账号执行记录不可用');
+  if ((ctx.ledger.snapshot().counters.diamonds ?? 0) + plan.cost > settings.resources.diamondDailyLimit) return skip('会超过每日钻石上限');
+  const assets = await read(client, 'AllResource');
+  const ruby = Number(assets.list?.find((row) => row.res === RUBY)?.amount);
+  if (!natural(ruby) || ruby - (ctx.ledger.pendingCounters().diamonds ?? 0) - plan.cost < settings.resources.diamondThreshold)
+    return skip('钻石不足或会低于保留量');
+  await checkedAction(ctx, {
+    ...common,
+    label,
+    allowed: () => {
+      const current = ctx.settings();
+      return common.allowed() && current.resources.allowDiamonds && current.eventActions.merchantShipLevel >= plan.level;
+    },
+    counters: { diamonds: plan.cost, merchantShipDiamonds: plan.cost },
+    limits: { diamonds: settings.resources.diamondDailyLimit },
+    before: fingerprint(info),
+    expected: { request: 'TradeCargoUpgradeRequest', level: plan.level },
+    send: () => client.request('TradeCargoUpgradeRequest', {}, 'TradeCargoUpgradeResponse'),
+    accept: (r) => r.cargo?.cargoLv === plan.level
+  });
+  return true;
 }
 
 export async function merchantActivity(client, config, ctx) {
@@ -253,6 +311,36 @@ export async function merchantActivity(client, config, ctx) {
     await merchantRewards(client, config, ctx, event, info, allowed, getState);
     return;
   }
+  const common = {
+    scope,
+    allowed: () => allowed() && tradingHours(config, clock(client)),
+    inspect: async () => {
+      const r = await getState();
+      return r.period === event.period ? fingerprint(r) : null;
+    },
+    matches: actionMatched
+  };
+  // 先升级再卖货，利润加成才算得上。钱不够等情况不影响继续走商。
+  const upgrade = planShipUpgrade(config, event, info, clock(client), ctx.settings?.()?.eventActions);
+  if (upgrade && (await upgradeShip(client, config, ctx, { info, plan: upgrade, common }))) return;
+  if (info.cargo.moveEndTime > clock(client) && ctx.settings?.()?.eventActions?.merchantSpeed) {
+    const useNum = speedCount(config, info.cargo, await itemBalance(client, SPEED_ITEM), clock(client));
+    if (useNum > 0)
+      return checkedAction(ctx, {
+        ...common,
+        label: '商船航行加速，用商会指针 ×' + useNum,
+        allowed: () => common.allowed() && ctx.settings().eventActions.merchantSpeed,
+        before: fingerprint(info),
+        expected: {
+          request: 'TradeSpeedRequest',
+          useNum,
+          endTime: info.cargo.moveEndTime,
+          destination: info.cargo.moveToCityId
+        },
+        send: () => client.request('TradeSpeedRequest', { useNum }, 'TradeSpeedResponse'),
+        accept: (r) => !(r.moveEndTime >= info.cargo.moveEndTime)
+      });
+  }
   if (info.cargo.moveEndTime > clock(client))
     return waiting(
       ctx,
@@ -273,16 +361,11 @@ export async function merchantActivity(client, config, ctx) {
   if (!samePlan(plan, verified) || epoch() !== currentEpoch)
     return waiting(ctx, '港口价格、库存或目的港已变化，下一轮重算');
   const state = fingerprint(fresh);
-  const common = {
-    scope,
+  const trade = {
+    ...common,
     before: state,
     label: plan.label,
-    allowed: () => allowed() && tradingHours(config, clock(client)) && epoch() === currentEpoch,
-    inspect: async () => {
-      const r = await getState();
-      return r.period === event.period ? fingerprint(r) : null;
-    },
-    matches: actionMatched
+    allowed: () => common.allowed() && epoch() === currentEpoch
   };
   if (plan.kind === 'buy') {
     const expected = {
@@ -293,7 +376,7 @@ export async function merchantActivity(client, config, ctx) {
       coins: state.coins - plan.price * plan.count
     };
     return checkedAction(ctx, {
-      ...common,
+      ...trade,
       expected,
       send: () =>
         client.request(
@@ -307,7 +390,7 @@ export async function merchantActivity(client, config, ctx) {
   if (plan.kind === 'sell') {
     const expected = { request: 'TradeSellRequest', pid: plan.pid, coins: state.coins, profit: state.profit };
     return checkedAction(ctx, {
-      ...common,
+      ...trade,
       expected,
       send: () =>
         client.request(
@@ -327,7 +410,7 @@ export async function merchantActivity(client, config, ctx) {
     marketEpoch: currentEpoch
   };
   return checkedAction(ctx, {
-    ...common,
+    ...trade,
     expected,
     send: () =>
       client.request(

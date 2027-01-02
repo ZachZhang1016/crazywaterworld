@@ -1,4 +1,4 @@
-import { createTraceLog } from './trace-log.mjs';
+import { createTraceLog, jsonPrefix } from './trace-log.mjs';
 import {checkFleetSettlement,invalidateFleetReports} from './fleet-settlement.mjs';
 import { recoverPirateHunts } from './pirate-recovery.mjs';
 import {readGuildTech,upgradeGuildTech} from './guild-tech.mjs';
@@ -31,7 +31,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import zlib from 'node:zlib';
-import { GameClient, toNumber } from './client.mjs';
+import { GameClient, toNumber, temporaryLoginFailure } from './client.mjs';
 import { challengeTrial, trialProgress, createTrialTask } from './trials.mjs';
 import { readTrialSweeps, executeTrialSweep } from './trial-sweeps.mjs';
 import { readHeroEquipment, equipHeroEmptySlots, enhanceHeroEquipment, uidText } from './hero-equipment.mjs';
@@ -393,11 +393,13 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
         const data=activity?.subActivity?.find(sub=>sub.subActivityType===11)?.dailyActive;
         if(data)data.activeScore=body.activeScore;
       }
+      // 海商王开放期由单独推送给出，登录时的活动目录里可能没有。
+      if (name === 'SCTradeOpen' && body.trade) instance.tradeWindow = rewardData(body.trade);
       if (name === 'SCAllActivity') {
         instance.openRankActivity = body.openRankActivity ? rewardData(body.openRankActivity) : null;
         instance.festivals = body.festivalActivities ?? [];
         instance.seriesSnapshotDay = Math.floor(((Date.now()+(instance.serverClockOffsetMs||0))/1000+28800)/86400);
-        instance.tradeWindow = body.trade ? rewardData(body.trade) : null;
+        if (body.trade) instance.tradeWindow = rewardData(body.trade);
         instance.beautyWindow = body.beauty ? rewardData(body.beauty) : null;
         trace(session, '节日活动目录 ' + JSON.stringify(instance.festivals.map(row => ({
           type: row.type, start: row.startTime, end: row.endTime, open: row.openTime, close: row.closeTime,
@@ -407,7 +409,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
     });
     instance.on('state', ({ state }) => emit(session, 'state', STATE_TEXT[state] ?? state));
     instance.on('frame', ({ dir, name, seq, bytes }) => trace(session, `${dir === 'out' ? '->' : '<-'} [${name}] seq=${seq} ${bytes.byteLength}B`));
-    instance.on('message', ({ seq, name, body }) => trace(session, `[${name}] seq=${seq} ${JSON.stringify(body).slice(0, 400)}`));
+    instance.on('message', ({ seq, name, body }) => trace(session, `[${name}] seq=${seq} ${jsonPrefix(body, 400)}`));
     instance.on('pong', ({ latencyMs, offsetMs }) => trace(session, `pong ${latencyMs}ms offset=${offsetMs}ms`));
     instance.on('drop', ({ name, reason }) => emit(session, reason === 'duplicate' ? 'info' : 'warn',
       reason === 'duplicate' ? '已忽略服务器重复发送的消息' : '服务器消息序号不连续，已跳过这条消息',
@@ -530,10 +532,20 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
   async function connect(session, account) {
     if (session.paused) throw new Error('账号已暂停，请先恢复托管');
     if (session.connecting) return session.connecting;
+    // 被拒后隔 5 分钟才允许页面刷新等自动请求再登录；换了凭证或用户主动操作立即放行。
+    const credential = JSON.stringify(account.login ?? null), rejected = session.loginRejected;
+    if (rejected && rejected.credential === credential && Date.now() - rejected.at < 300_000) throw new Error(rejected.message);
+    session.loginRejected = null;
     const connecting = loginSession(session, account);
     session.connecting = connecting;
     try {
       return await connecting;
+    } catch (error) {
+      if (error.loginResponse && session.connecting === connecting) {
+        session.loginRejected = { credential, at: Date.now(), message: error.message };
+        emit(session, 'error', error.message);
+      }
+      throw error;
     } finally {
       if (session.connecting === connecting) session.connecting = null;
     }
@@ -1304,6 +1316,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
         if (session.paused !== paused) {
           saveAutomation(account.id, { paused });
           session.paused = paused;
+          session.loginRejected = null;
           const generation = ++session.generation;
           if (paused) {
             const interrupted = session.interrupted;
@@ -1328,6 +1341,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
       if (route === 'POST /api/connect') {
         const payload = jsonBody();
         const { account, session } = scoped_(parsed);
+        session.loginRejected = null;
         json(await connect(session, account));
         return;
       }
@@ -2128,6 +2142,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
     if (!Object.values(loop.tasks).some(Boolean) && !hasExtraWork(session.preferences) && !session.preferences?.radar?.enabled && !session.preferences?.worldBoss?.enabled && !session.preferences?.resourceField?.enabled && !session.preferences?.chipMine?.enabled && !treasureAutomationEnabled(session.preferences) && !cityWarEnabled(session.preferences) && !forgeEnabled(session.preferences) && !antiqueEnabled(session.preferences)) throw new Error('请至少启用一个自动项目');
     if (session.recovery !== recovery) cancelRecovery(session);
     session.interrupted = false;
+    session.loginRejected = null;
     // Persist only continuous runs for restart. Reserve this account before login awaits.
     saveAutomation(account.id, { enabled: rounds === 0, everySeconds });
     Object.assign(loop, { running: true, rounds, completed: 0, everyMs: everySeconds * 1000,
@@ -2190,7 +2205,7 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
       } catch (error) {
         if (!signal.aborted) {
           loop.error = error.message;
-          if (error.loginResponse) { credentialFailed = true; cancelRecovery(session); }
+          if (error.loginResponse && !(temporaryLoginFailure(error) && canRecover(session))) { credentialFailed = true; cancelRecovery(session); }
           else if (!session.client?.connected && session.client?.fatalReason !== 'SCChannelExpired' && canRecover(session)) retry = true;
           else saveAutomation(account.id, { enabled: false });
           emit(session, 'error', `自动挂机中止：${error.message}`);
@@ -2203,7 +2218,9 @@ export function createConsole({ host = '127.0.0.1', port = 17321, recoveryUnitMs
         if (retry && canRecover(session)) scheduleRecovery(session);
         if (credentialFailed) {
           saveAutomation(account.id, { enabled: false });
-          emit(session, 'error', '服务器拒绝登录，凭证可能已失效。请在账号页重新采集后再开始挂机');
+          // 换好凭证后点“恢复托管”可接着跑。
+          session.interrupted = loop.rounds === 0;
+          emit(session, 'error', '挂机已停止。' + loop.error + '。如果是凭证过期，请在账号页重新采集，再开始挂机');
         }
       }
     })();

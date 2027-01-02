@@ -44,6 +44,7 @@ export function seasonalFixture() {
     writes: [],
     reads: [],
     mode: '',
+    ruby: 5000,
     onRead: null,
     onWrite: null,
     stock: { 活动26捞尸人_抽奖券: 12, 代颜人投票券: 9 },
@@ -103,6 +104,7 @@ export function seasonalFixture() {
   const reward = { reward: { asset: [{ id: '木材', num: 2 }] } };
   const reads = {
     AllItem: () => ({ items: Object.entries(state.stock).map(([itemId, num]) => ({ itemId, num })) }),
+    AllResource: () => ({ list: [{ res: protocol.Resource.RUBY, amount: state.ruby }] }),
     SnowballDetail: () => state.snow,
     CompassWheelInfo: () => state.wheel,
     BeautyInfo: () => state.beauty,
@@ -194,6 +196,19 @@ export function seasonalFixture() {
       c.moveToCityId = b.mvToCityId;
       c.moveEndTime = now + 7200;
       return { cargo: c };
+    },
+    TradeCargoUpgrade: () => {
+      const c = state.trade.cargo;
+      c.cargoLv++;
+      state.ruby -= config.tables.TradeShipCfg.data.find((s) => s.lv === c.cargoLv).upCost[1];
+      return { cargo: c };
+    },
+    TradeSpeed: (b) => {
+      const c = state.trade.cargo;
+      state.stock.海商王加速 -= b.useNum;
+      c.moveEndTime -= b.useNum * 1800;
+      if (c.moveEndTime <= now) Object.assign(c, { cityId: c.moveToCityId, moveToCityId: 0, moveEndTime: 0 });
+      return { moveEndTime: c.moveEndTime };
     },
     TradeSell: (b) => {
       const t = state.trade.player,

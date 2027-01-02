@@ -26,7 +26,7 @@ export function mutualOptions(input = {}) {
   return { target, mode, memberIds: mode === 'selected' ? [...memberIds] : [], askEnabled, askTarget, askItemId };
 }
 
-function helpMaterials(config,player) {
+export function helpMaterials(config,player) {
   const world=exactAutomationId(player?.worldId),season=world?Number(BigInt(world)/1000000n%1000n):0;
   const cfg=config?.tables?.GuildHelpCfg?.data;
   if (!season || !Array.isArray(cfg) || !cfg.length) throw new Error('联盟互助材料或赛季未确认');

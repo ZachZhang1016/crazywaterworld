@@ -6,7 +6,7 @@ const valid=n=>Number.isSafeInteger(n)&&n>=0;
 const signature=f=>[f.playerId,f.buildingId,f.startedAt,f.arriveAt,f.uid,f.targetGrid].join(':');
 export function watchTreasureTravel(client){
  if(watches.has(client))return watches.get(client);
- const fleets=new Map(),listeners=new Set();
+ const fleets=new Map(),listeners=new Set();let cargo=null;
  const ingest=raw=>{
   if(!Array.isArray(raw))return;const time=now(client);
   for(const item of raw){
@@ -23,8 +23,10 @@ export function watchTreasureTravel(client){
   }
   for(const[key,entry]of fleets)if(time-entry.fleet.seenAt>300)fleets.delete(key);
  };
- const watcher={ingest,current(){const time=now(client);return [...fleets.values()].map(e=>e.fleet).filter(f=>f.state===2&&f.arriveAt>time&&time-f.seenAt<=45);},subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},clear(){fleets.clear();}};
- client.on?.('message',({name,body})=>{if(['SCFleet','WorldInfoResponse'].includes(name))ingest(body?.fleets);});
+ const watcher={ingest,current(){const time=now(client);return [...fleets.values()].map(e=>e.fleet).filter(f=>f.state===2&&f.arriveAt>time&&time-f.seenAt<=45);},subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener);},clear(){fleets.clear();cargo=null;},
+  // 去打海盗、采矿等行军不算。货轮位置还没读到时不排除，避免漏跟。
+  headingToCargo(fleet){return fleet.uid>0||!cargo||cargo.has(fleet.targetGrid);}};
+ client.on?.('message',({name,body})=>{if(name==='TreasureLootListResponse'&&Array.isArray(body?.treasure))cargo=new Set(body.treasure.map(t=>t.gridIdx));if(['SCFleet','WorldInfoResponse'].includes(name))ingest(body?.fleets);});
  client.on?.('close',()=>watcher.clear());watches.set(client,watcher);return watcher;
 }
 export function matchesFollowDeparture(fleet,preferences,ownId,others=[]){

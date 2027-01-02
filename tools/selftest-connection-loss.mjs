@@ -20,6 +20,17 @@ const { operationLabels } = await import('../src/operation-labels.mjs');
 let logins = 0;
 let loginError = null;
 const live = new Set();
+// 心跳：15 秒没有任何数据才算断线；本进程自己停顿过后，先处理积压数据，下一次再判断。
+{
+  const realNow = Date.now, closed = [];
+  const check = (silent, sinceTick) => {
+    const c = { stopping: false, connected: true, lastPingTimestamp: 1e6, lastResponseAt: 1e6, lastTickAt: 1e6 + silent - sinceTick, emit() {}, snapshot() {}, sendPing() {}, failConnection: m => closed.push(m) };
+    Date.now = () => 1e6 + silent; closed.length = 0;
+    try { GameClient.prototype.tick.call(c); } finally { Date.now = realNow; }
+    return closed.length;
+  };
+  assert.equal(check(10000, 1000), 0); assert.equal(check(15001, 1000), 1); assert.equal(check(20000, 20000), 0);
+}
 Object.defineProperty(GameClient.prototype, 'connected', { get() { return live.has(this); } });
 GameClient.prototype.connect = async function () {
   logins++;
@@ -90,7 +101,7 @@ try {
   await assertStayedStopped(before + 1, '登录失败后停止挂机');
 
   // 服务器拒绝登录
-  loginError = Object.assign(new Error('login rejected'), { loginResponse: { result: 1 } });
+  loginError = Object.assign(new Error('login rejected'), { loginResponse: { result: 2 } });
   before = logins;
   assert.equal((await startLoop()).status, 200);
   await waitFor(() => !session().loop.running, '登录被拒后结束');
@@ -132,7 +143,7 @@ try {
   await waitFor(() => session().client?.connected && session().loop.running, '网络恢复后自动继续挂机');
   before = logins; kick(session().client);
   await assertStayedStopped(before, '开启重连后被顶号仍停止');
-  await startAndConnect('再次开始'); before = logins; loginError = Object.assign(new Error('login rejected'), { loginResponse: { result: 1 } });
+  await startAndConnect('再次开始'); before = logins; loginError = Object.assign(new Error('login rejected'), { loginResponse: { result: 2 } });
   dropConnection(session().client);
   await waitFor(() => logins === before + 1 && !session().loop.running, '重连时登录被拒');
   await assertStayedStopped(before + 1, '登录被拒后不再重连'); loginError = null;
@@ -151,6 +162,25 @@ try {
   await waitFor(() => session().client?.connected && session().loop.running, '恢复托管后接着挂机'); assert.equal(automation().enabled, true);
   await post('/api/loop/stop?account=a', { confirm: true }); await session().loop.job; await pause(true); await pause(false); await sleep(200);
   assert.equal(session().loop.running, false, '手动停止后恢复托管不自动开始');
+
+  // 凭证被拒：页面刷新不反复登录，用户主动连接或换凭证才再试；换好后恢复托管接着跑。
+  const overview = () => fetch(url('/api/overview?account=a'), { signal: AbortSignal.timeout(5000) });
+  await startAndConnect('凭证失效前'); loginError = Object.assign(new Error('登录参数无效'), { loginResponse: { result: 2 } }); before = logins;
+  dropConnection(session().client); await waitFor(() => logins === before + 1 && !session().loop.running, '凭证被拒后停止');
+  for (let i = 0; i < 3; i++) assert.match((await (await overview()).json()).error, /登录参数无效/);
+  assert.equal(logins, before + 1, '被拒后页面刷新不再登录');
+  await post('/api/connect?account=a', {}); assert.equal(logins, before + 2, '手动连接仍可重试');
+  loginError = null; await pause(true); await pause(false);
+  await waitFor(() => session().client?.connected && session().loop.running, '换好凭证后恢复托管接着挂机');
+  // 海商王开放期单独推送，活动目录里没有时也要记住。
+  const trade = { period: 10005, startTime: 100, endTime: 200 }, message = (name, body) => session().client.emit('message', { seq: 0, name, body });
+  message('SCTradeOpen', { trade }); message('SCAllActivity', { festivalActivities: [] }); assert.deepEqual(session().client.tradeWindow, trade);
+
+  // 服务器维护：继续重试，恢复后自动接着跑。
+  before = logins; loginError = Object.assign(new Error('服务器维护中'), { loginResponse: { result: 1 } }); dropConnection(session().client);
+  await waitFor(() => logins >= before + 3, '维护时继续重试'); assert.equal(automation().enabled, true); loginError = null;
+  await waitFor(() => session().client?.connected && session().loop.running, '维护结束后继续挂机');
+  await post('/api/loop/stop?account=a', { confirm: true }); await session().loop.job;
 
 } finally {
   await app.close();

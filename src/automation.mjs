@@ -37,6 +37,7 @@ export const automationTasks = [
   ['museumRevenue', '博物馆营收', '博物馆', true],
   ['museumAchievements', '博物馆人气成就', '博物馆', true],
   ['guildAidHelp', '响应联盟互助', '联盟', false],
+  ['guildAidAsk', '每日向盟友求助（5 次）', '联盟', false],
   ['treasureLoot', '万吨巨轮派遣', '世界', false],
   ['heroGrowth', '主线英雄自动养成', '英雄', false],
   ['stageAuto', '主线自动推图', '挑战', false],

@@ -5,8 +5,10 @@ import { merchantActivity } from './merchant-activity.mjs';
 import {runPirateSweeps} from './pirate-sweeps.mjs';
 import {claimGuildTitleReward} from './guild-title-rewards.mjs';
 import {runResourceFields} from './resource-field-auto.mjs';
+import { serviceGuildAidAsk } from './guild-aid-ask.mjs';
 import { serviceHomeWorkshop } from './home-workshop.mjs';
 import { runChipMines } from './chip-mine-auto.mjs';
+import { serviceMineDefence } from './chip-mine-defence.mjs';
 import {runWorldBoss,claimWorldBossDamage} from './world-boss.mjs';
 import { claimOpenRank, claimFestivalActive, claimReportRewards, claimLeagueCollect, claimLeaguePass, claimWeekSupply } from './missing-rewards.mjs';
 import { dispatchOrder, reserveDispatch, dispatchReservationReason, bridgeFleetReservations, legacyFleetReservationReason } from './fleet-availability.mjs';
@@ -42,6 +44,7 @@ import { surveyBaseAutomation, planBaseAutomation, runBaseAutomation, baseDemand
 import { hasExtraWork } from './automation-settings.mjs';
 import { treasureAutomationEnabled, runTreasureLoot } from './treasure-loot.mjs';
 import {watchTreasureTravel,matchesFollowDeparture} from './treasure-follow.mjs';
+import { runTreasureSpeed } from './treasure-speed.mjs';
 import {watchFleetMaintenance,fleetMaintenanceEnabled,fleetMaintenanceInterval,runFleetMaintenance} from './fleet-maintenance.mjs';
 import { cityWarEnabled, cityWarReservedFleets, runCityWar } from './city-war.mjs';
 import { forgeEnabled, runEquipmentForge } from './equipment-forge.mjs';
@@ -123,7 +126,7 @@ export async function runLoop(client, protocol, {
   let lastGuildWait;
   const antiqueWait = new Map();
   let residentWait = new Map();
-  let treasureAt = 0;
+  let treasureAt = 0, treasureRewardBlocked = false;
   let lastTreasureNotes = '';
   let radarAt=0;
   let chipMineAt=0,lastChipMineNotes='',chipMinePreference=null;
@@ -137,7 +140,7 @@ export async function runLoop(client, protocol, {
   let maintenanceAt=0,maintenancePending=false,maintenanceVersion=0;
   const unsubscribeFollow=travel.subscribe(fleet=>{
     const preferences=getSettings()?.treasure;
-    if(stop.aborted||!client.connected||!treasureAutomationEnabled(getSettings())||!matchesFollowDeparture(fleet,preferences,exactAutomationId(player?.playerId),travel.current()))return;
+    if(stop.aborted||!client.connected||!treasureAutomationEnabled(getSettings())||!matchesFollowDeparture(fleet,preferences,exactAutomationId(player?.playerId),travel.current())||treasureRewardBlocked||!travel.headingToCargo(fleet))return;
     treasureAt=0;followPending=true;followVersion++;followWake?.();
   });
   const unsubscribeMaintenance=watchFleetMaintenance(client).subscribe(()=>{
@@ -293,6 +296,8 @@ export async function runLoop(client, protocol, {
         if(text&&text!==lastChipMineNotes&&!/抢占间隔未到/.test(text))stepLog('world')({title:'自动采矿',skipped:true,reason:text,taskKey:'chipMine'});
         lastChipMineNotes=text;
       }catch(error){phaseFailure('world','自动采矿',error);}
+      try{await serviceMineDefence(client,player,{enabled:()=>!stop.aborted&&client.connected&&getSettings()?.chipMine.enabled,report:entry=>stepLog('world')({...entry,title:entry.label})});}
+      catch(error){phaseFailure('world','采矿被打记录',error);}
       finally{rewards?.expect('chipMine',rewards.now()+wait);chipMineAt=Date.now()+wait*1000;}
     }
     async function checkTreasure() {
@@ -301,7 +306,7 @@ export async function runLoop(client, protocol, {
       if(getSettings()?.cityWar.reserveDuringWar)await checkCityWar();
       try {
         doing('检查货轮');
-        await runTreasureLoot(client, protocol, config, player, { getSettings, ledger: usageLedger,
+        const checked = await runTreasureLoot(client, protocol, config, player, { getSettings, ledger: usageLedger,
           reservedFleetIds: cityWarReservedFleets(cityWarState,getSettings(),(Date.now()+(client.serverClockOffsetMs||0))/1000), petrolCeiling: cityFuelCeiling,
           canUseFleet: id => {
             if (dispatchReservationReason(client,getSettings(),getSettings()?.treasure.follow?'follow':'treasure',id)) return false;
@@ -317,6 +322,10 @@ export async function runLoop(client, protocol, {
             lastTreasureNotes = text;
           },
         });
+        treasureRewardBlocked = checked?.rewardBlocked === true;
+        await runTreasureSpeed(client, protocol, config, player, { getSettings, ledger: usageLedger,
+          enabled: () => !stop.aborted && treasureAutomationEnabled(getSettings()),
+          onStep(entry) { summary.world.planned++; summary.world.results.push(entry); stepLog('world')({ ...entry, category: '万吨巨轮',taskKey:'万吨巨轮' }); } });
       } catch (error) { phaseFailure('world', '万吨巨轮检查', error); }
       finally { rewards?.expect('万吨巨轮',rewards.now()+(getSettings()?.treasure?.checkEverySeconds??15));treasureAt = followVersion!==checkedFollowVersion?0:Date.now() + (getSettings()?.treasure?.checkEverySeconds ?? 15) * 1000; cityFuelCeiling = null; }
     }
@@ -577,8 +586,12 @@ export async function runLoop(client, protocol, {
         catch (error) { phaseFailure('dailies', '联盟订单检查', error); }
       }
       if (isEnabled && legacyEnabled('guildAidHelp')) {
-        try { await serviceGuildAid(client, protocol, config, { player, enabled: () => legacyActive('guildAidHelp'), scheduler: rewards, report: serviceReport('dailies', '联盟互助') }); }
+        try { await serviceGuildAid(client, protocol, config, { player, enabled: () => legacyActive('guildAidHelp'), ledger: usageLedger, getOptions: () => getSettings()?.guildAid, scheduler: rewards, report: serviceReport('dailies', '联盟互助') }); }
         catch (error) { phaseFailure('dailies', '联盟互助检查', error); }
+      }
+      if (isEnabled && usageLedger && legacyEnabled('guildAidAsk') && rewards.due('guildAidAsk')) {
+        try { await serviceGuildAidAsk(client, config, { player, ledger: usageLedger, enabled: () => legacyActive('guildAidAsk'), scheduler: rewards, report: serviceReport('dailies', '联盟求助') }); }
+        catch (error) { phaseFailure('dailies', '联盟求助检查', error); }
       }
       if (isEnabled && legacyEnabled('homeWorkshop')) {
         try { await serviceHomeWorkshop(client, config, { player, enabled: () => legacyActive('homeWorkshop'), scheduler: rewards, report: serviceReport('dailies', '家园工坊') }); }

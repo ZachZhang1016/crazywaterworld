@@ -29,6 +29,14 @@ await test('战报独立接口一键领取，完整分页和大编号不丢精�
  let claimed=false;const f=fixture((n,b,c)=>{if(n==='CampaignReportsRequest')return {total:2,reports:[{uid:automationWireId(String(9007199254740993n+BigInt(b.pageNo))),received:claimed,rewards:{assetPackage:reward.reward}}]};assert.equal(n,'QuickGotCampaignReportRequest');assert.equal(b.all,true);claimed=true;c.writes.push(n);return reward;});
  await claimReportRewards(f.client,{},f.options);await claimReportRewards(f.client,{},f.options);assert.equal(f.client.writes.length,1);assert.equal(rewardData({uid:automationWireId('9007199254740993')}).uid,'9007199254740993');
 });
+await test('核对过的旧战报不再逐页重读，新战报仍会发现并领取',async()=>{
+ const pages=[],row=(id,received=true)=>({uid:id,received,rewards:{assetPackage:reward.reward}});let rows=Array.from({length:30},(_,i)=>row(100-i));
+ const f=fixture((n,b,c)=>{if(n==='CampaignReportsRequest'){pages.push(b.pageNo);return {total:rows.length,reports:rows.slice(b.pageNo*3,b.pageNo*3+3)};}rows=rows.map(r=>({...r,received:true}));c.writes.push(n);return reward;});
+ const run=async()=>{pages.length=0;await claimReportRewards(f.client,{},f.options);return pages.length;};
+ assert.equal(await run(),10);assert.equal(await run(),1);
+ rows=[104,103,102,101].map(id=>row(id,id!==101)).concat(rows);assert.equal(await run(),2+Math.ceil(34/3));assert.equal(f.client.writes.length,1);
+ assert.equal(await run(),2);assert.equal(await run(),1);
+});
 await test('战报未知结果持久防重，不假报成功',async()=>{let sends=0;const f=fixture(n=>{if(n==='CampaignReportsRequest')return {total:1,reports:[{uid:1,received:false,rewards:{assetPackage:reward.reward}}]};sends++;throw Error('timeout');});await claimReportRewards(f.client,{},f.options);await claimReportRewards(f.client,{},f.options);assert.equal(sends,1);assert(!f.output.some(e=>e.ok));});
 await test('积分赛累计收集后回读减少，零值不重复领取',async()=>{let amount=100;const f=fixture((n,b,c)=>{if(n==='LeagueInfoRequest')return {bonusItemNum:amount,settleTime:now()+3600,nextPointTime:now()+60};assert.equal(n,'GotLeagueBonusItemRequest');amount=0;c.writes.push(n);return reward;});await claimLeagueCollect(f.client,{},f.options);await claimLeagueCollect(f.client,{},f.options);assert.equal(f.client.writes.length,1);});
 await test('积分赛战令按roomDan和积分领取，仅已解锁奖励，不购买战令',async()=>{let got=[];const f=fixture((n,b,c)=>{if(n==='LeagueInfoRequest')return {roomDan:2,dan:3,settleTime:now()+3600};if(n==='LeagueBattlePassInfoRequest')return {score:100,got,activePay:false};assert.equal(n,'LeagueGotPassRewardRequest');got=[{id:1,freeGot:true,payGot:false}];c.writes.push(n);return {...reward,got};});const cfg={tables:{LeaguePassCfg:{data:[{dan:2,rwdId:1,reqScore:50,freeReward:[['RUBY',1]],payReward:[['RUBY',2]]},{dan:2,rwdId:2,reqScore:200,freeReward:[['RUBY',1]]}]}}};await claimLeaguePass(f.client,cfg,f.options);await claimLeaguePass(f.client,cfg,f.options);assert.equal(f.client.writes.length,1);});

@@ -31,8 +31,10 @@ export async function readWorldOverview(client,config,player,settings,ledger,{ma
  const ownGuildId=exactAutomationId(player.guildId),ownGuildIdx=ownGuildId?Number(BigInt(ownGuildId)%1000n):null;
  const guildNames=new Map((guildList?.guilds??[]).map(g=>{const id=exactAutomationId(g.id);return[id?Number(BigInt(id)%1000n):null,g.name];}));
  const ownerIds=[...new Set((world?.cities??[]).map(c=>c.guildIdx).filter(id=>Number.isSafeInteger(id)&&id>0))].sort((a,b)=>a-b);
- const palette=['#d5bf53','#bb806b','#a18bbb','#779fc0','#c18fab','#91a86f'];
- const owners=ownerIds.map((id,i)=>({id,name:(guildNames.get(id)||defaultGuildNames.get(id)||'阵营 '+id)+(id===ownGuildIdx?'（我盟）':''),defaultName:!guildNames.get(id),color:id===ownGuildIdx?'#69b3a5':palette[i%palette.length]}));
+ // 与客户端 getForceColor 一致：按阵营编号取当前场景的配色，没有配置时用客户端的灰色。
+ const forces=config.tables[scenario+'_WorldInitialForceCfg']?.data??[];
+ const forceColor=id=>{const hex=forces.find(f=>f.id===id)?.forceColor;return /^[0-9a-f]{6}$/i.test(hex??'')?'#'+hex:'#c8c8c8';};
+ const owners=ownerIds.map(id=>({id,name:(guildNames.get(id)||defaultGuildNames.get(id)||'阵营 '+id)+(id===ownGuildIdx?'（我盟）':''),defaultName:!guildNames.get(id),color:forceColor(id)}));
  const ownerColor=id=>owners.find(o=>o.id===id)?.color??(id===0?'#c4d7df':'#e1e7e8');
  const guildName=id=>id===0?'未占领':guildNames.get(id)||defaultGuildNames.get(id)||'阵营 '+id;
  const quantity=value=>Number.isSafeInteger(value)&&value>=0?String(value):'未同步';

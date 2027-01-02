@@ -59,23 +59,28 @@ export async function claimFestivalActive(client,config,{enabled,ledger,report})
  }
  if(!found)wait(report,label,'当前未同步到开放的酆都签到活动');
 }
+// 每个连接记住上次完整核对且没有待领奖励时的战报编号；战报从新到旧排列，之后只翻到这些旧战报为止。
+const settledReports=new WeakMap();
+const reportPending=r=>r.received===false&&(r.rewards?.assetPackage?.asset?.some(a=>Number(a.num)>0)||['heroes','equips','badge','antiques','supplies'].some(k=>r.rewards?.[k]?.length>0));
 export async function claimReportRewards(client,config,{enabled,ledger,report}){
  const label='邮件战报一键领取';
- const readAll=async()=>{const all=[];let total=Infinity;
+ const unresolved=Object.values(ledger.keyRecords()).some(r=>!r.confirmed&&r.details?.request==='QuickGotCampaignReportRequest');
+ const readAll=async(known=null)=>{const all=[];let total=Infinity;
  for(let pageNo=0;pageNo<200&&all.length<total;pageNo++){
   if(!enabled())throw Error('战报领取已暂停');const page=await read(client,'CampaignReports',{pageNo});
   if(!Array.isArray(page.reports)||!integer(page.total))throw Error('战报列表未完整返回');
   total=page.total;if(!page.reports.length)break;all.push(...page.reports);
+  if(known?.has(exactAutomationId(page.reports.at(-1).uid)))return all;
  }
  if(all.length<total)throw Error('战报列表未读取完整，未发送一键领取');
  return all;};
- const all=await readAll();
+ const all=await readAll(unresolved?null:settledReports.get(client));
  for(const [saved,r]of Object.entries(ledger.keyRecords()))if(!r.confirmed&&r.details?.request==='QuickGotCampaignReportRequest'){
   if(r.details.claimIds?.length&&r.details.claimIds.every(id=>all.some(x=>exactAutomationId(x.uid)===id&&x.received===true)))ledger.resolveKey(saved,true);
   else return wait(report,label,'前次战报领取结果未确认，新增战报也暂不重复提交一键领取');
  }
- const pending=all.filter(r=>r.received===false&&(r.rewards?.assetPackage?.asset?.some(a=>Number(a.num)>0)||['heroes','equips','badge','antiques','supplies'].some(k=>r.rewards?.[k]?.length>0)));
- if(!pending.length)return wait(report,label,'当前战报没有待领取奖励');
+ const pending=all.filter(reportPending);
+ if(!pending.length){settledReports.set(client,new Set([...all.map(r=>exactAutomationId(r.uid)).filter(Boolean),...settledReports.get(client)??[]]));return wait(report,label,'当前战报没有待领取奖励');}
  const ids=pending.map(r=>exactAutomationId(r.uid));if(ids.some(id=>!id))throw Error('战报编号未确认');
  await claimOnce(client,{ledger,key:'report-all:'+signature(ids.sort()),title:label+' · '+pending.length+' 份',request:'QuickGotCampaignReportRequest',body:{all:true},enabled,report,details:{claimIds:ids},verify:async r=>{if(!reward(r))return false;const latest=await readAll();return ids.every(id=>latest.some(x=>exactAutomationId(x.uid)===id&&x.received===true));}});
 }

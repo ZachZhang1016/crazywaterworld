@@ -127,9 +127,15 @@ export async function testGuildOrders() {
   const high = fixture(); high.player.level = 25;
   high.bodies.CounterInfoRequest.counters = [{ type: 'DAILY_FINISH_GUILD_ORDER', num: 20 }];
   assert.equal((await high.run()).ok, true);
-  const unknownSeason = fixture(); unknownSeason.player.worldId = 9000001;
-  assert.match((await unknownSeason.run()).error, /次数配置/);
-  assert.equal(unknownSeason.writes().length, 0);
+  // 配置只写到第 2 赛季时，第 9 赛季沿用第 2 赛季（与客户端一致），不取第 1 赛季的不限次。
+  for (const [level, done, ok] of [[20, 10, false], [20, 9, true], [25, 20, true]]) {
+    const later = fixture(); later.player.worldId = 9000001; later.player.level = level;
+    later.bodies.CounterInfoRequest.counters = [{ type: 'DAILY_FINISH_GUILD_ORDER', num: done }];
+    const result = await later.run(); assert.equal(result.ok === true, ok); if (!ok) assert.match(result.reason, /上限 10/);
+  }
+  const quota = config.tables.GuildOrderNumCfg.data; config.tables.GuildOrderNumCfg.data = [{ season: 9, playerLevel: 1, maxNum: -1 }];
+  const unknownSeason = fixture(); assert.match((await unknownSeason.run()).error, /次数配置/); assert.equal(unknownSeason.writes().length, 0);
+  config.tables.GuildOrderNumCfg.data = quota;
 
   for (const name of ['GuildInfoRequest', 'GuildCityInfoRequest', 'CounterInfoRequest', 'AllItemRequest', 'WeekInfoRequest', 'CargoShipsRequest', 'OnWaterRequest']) {
     const broken = fixture(); broken.bodies[name] = {};

@@ -1,5 +1,6 @@
 // 总览“重点进度”：只整理挂机已经收到的回包，不发请求。推算只用服务器给的次数和时间，数据缺失就写“未同步”。
 import { guildIndex, recordWins } from './chip-mine-auto.mjs';
+import { mineAttacks, watchMineDefence } from './chip-mine-defence.mjs';
 import { exactAutomationId } from './automation-policy.mjs';
 import { displayMaterial } from './config.mjs';
 import { normalize } from './worlds.mjs';
@@ -15,7 +16,7 @@ const seen = new WeakMap();
 
 export function watchFocus(client) {
   if (seen.has(client)) return seen.get(client);
-  const data = new Map(); data.samples = []; seen.set(client, data);
+  const data = new Map(); data.samples = []; data.defence = watchMineDefence(client); seen.set(client, data);
   client.on('login', () => { data.clear(); data.samples = []; });
   const sample = at => {
     const items = data.get('AllItemResponse')?.body.items; if (!Array.isArray(items) || at - (data.samples.at(-1)?.at ?? 0) < 60) return;
@@ -55,6 +56,17 @@ function fightLines(records, now) {
     return clockText(d.sentAt, now) + ' ' + fleetName(d.buildingId) + ' 打 ' + d.target.slice(at + 1) + '（' + (d.guild ?? d.target.slice(0, at) + ' 号联盟') + (d.power ? '，' + powerText(d.power) + '，我方 ' + powerText(d.own) : '') + '）：' + result(d); })];
 }
 
+// 采矿时被别人打的记录；战报还没读到时不下结论。
+function attackedLines(list, records, now) {
+  if (!list) return [];
+  // 占位名单里对不上的，再看以前抢占过的同名对手。
+  const known = new Map(Object.values(records).map(r => r.details).filter(d => d?.kind === 'chipMine' && d.target && d.guild).map(d => [d.target.slice(d.target.indexOf(':') + 1), d.guild]));
+  list = list.map(a => ({ ...a, guild: a.guild ?? known.get(a.nickname) ?? null }));
+  if (!list.length) return ['最近 7 天采矿没有被打'];
+  return ['最近 7 天采矿被打 ' + list.length + ' 次，最近：', ...list.slice(0, 6).map(a => clockText(a.at, now) + ' ' + fleetName(a.fleet) + '在' + a.mine + ' 被 ' + (a.nickname ?? '未知对手')
+    + ([a.guild, a.power && powerText(a.power), a.own && '我方 ' + powerText(a.own)].some(Boolean) ? '（' + [a.guild, a.power && powerText(a.power), a.own && '我方 ' + powerText(a.own)].filter(Boolean).join('，') + '）' : '') + ' 打：' + (a.win ? '守住了' : '没守住，矿位被抢'))];
+}
+
 // 本赛季抢占赢过的人；优先联盟照常打，不受“留到最后”限制。
 function wonLines(records, guildIds, worldId) {
   const preferred = new Set(guildIds.map(guildIndex)), won = new Map();
@@ -76,9 +88,10 @@ export function focusProgress(data, { settings, config, player, usage = { counte
     at: Math.min(...{ mine: ['ChipMineRewardResponse'], cargo: ['TreasureLootStatsResponse'], war: ['MyFleetsResponse'], merchant: ['WeekOrderInfoResponse'], raw: ['AllItemResponse'] }[key].map(n => data.get(n)?.at ?? 0)) || null });
 
   if (settings.chipMine.enabled) {
+    const attacked = mineAttacks(data.defence);
     const reward = get('ChipMineRewardResponse')?.rewardInfo, mines = get('ChipMineListResponse')?.chipMines;
     const used = reward?.myRewardTimes, max = reward?.maxRewardTimes, resetAt = reward?.rewardResetTime;
-    if (!integer(used) || !integer(max, 1) || !integer(resetAt) || resetAt <= now || !Array.isArray(fleets) || !Array.isArray(mines)) push('mine', '采矿', '未同步', null, ['等待挂机下一次检查硅矿', ...fightLines(records, now)]);
+    if (!integer(used) || !integer(max, 1) || !integer(resetAt) || resetAt <= now || !Array.isArray(fleets) || !Array.isArray(mines)) push('mine', '采矿', '未同步', null, ['等待挂机下一次检查硅矿', ...attackedLines(attacked, records, now), ...fightLines(records, now)]);
     else {
       const color = new Map(mines.map(m => [m.gridId, m.color])), label = { 3: '低矿', 4: '中矿', 5: '高矿' };
       const lowGrid = mines.find(m => m.color === 3)?.gridId, need = Math.max(0, max - used);
@@ -117,7 +130,7 @@ export function focusProgress(data, { settings, config, player, usage = { counte
           if (!times) state = 'warn';
         }
       }
-      lines.push(...fightLines(records, now), ...wonLines(records, settings.chipMine.guildIds, exactAutomationId(player?.worldId)));
+      lines.push(...attackedLines(attacked, records, now), ...fightLines(records, now), ...wonLines(records, settings.chipMine.guildIds, exactAutomationId(player?.worldId)));
       push('mine', '采矿（本期）', used + '/' + max + ' 次', used / max, lines, state);
     }
   }

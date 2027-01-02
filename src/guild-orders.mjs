@@ -50,8 +50,9 @@ function assets(value, name) {
 }
 
 function orderLimit(config, season, level) {
-  // Never borrow a more generous quota from another season.
-  const available = rows(config, 'GuildOrderNumCfg').filter(row => row.season === season && row.playerLevel <= level);
+  // 与客户端 seasonCfgList 一致：配置没写到当前赛季时，沿用不高于它的最新一季。
+  const table = rows(config, 'GuildOrderNumCfg'), latest = Math.max(...table.map(row => row.season).filter(s => s <= season));
+  const available = table.filter(row => row.season === latest && row.playerLevel <= level);
   const best = available.sort((a, b) => b.playerLevel - a.playerLevel)[0];
   if (!best || !Number.isSafeInteger(best.playerLevel) || best.playerLevel < 1
     || !Number.isSafeInteger(best.maxNum) || best.maxNum < -1

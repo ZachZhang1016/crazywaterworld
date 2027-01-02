@@ -17,6 +17,18 @@ await test('空联盟名按游戏出生主城取名，不再使用联盟2/4；�
  f.responses.AllGuildAbstractionRequest.guilds=[{id:1001,name:'自定义联盟'},{id:1002},{id:1003,name:'青玄'},{id:1004}];
  const d=await readWorldOverview(f.client,f.config,f.player,f.settings,ledger,{mapLoader:async()=>f.map});assert.equal(d.owners.find(o=>o.id===2).name,'铁锈湾');assert.equal(d.owners.find(o=>o.id===4).name,'风栖港');assert.match(d.owners.find(o=>o.id===1).name,/自定义联盟/);
 });
+await test('联盟颜色取当前场景的游戏阵营配色，本盟不另设颜色，缺配置时为灰色',async()=>{
+ const f=await commentsEighteenFixture(),cities=f.config.tables['1_CityCfg'].data;
+ for(const id of [3,4])f.responses.WorldInfoRequest.cities.push({id:cities.find(c=>c.guildIndex===id).id,guildIdx:id,battlePoints:[],attackFleetNum:0,defenceFleetNum:0});
+ const read=tables=>readWorldOverview(f.client,{...f.config,tables:{...f.config.tables,...tables}},f.player,f.settings,ledger,{mapLoader:async()=>f.map});
+ const table=data=>({'1_WorldInitialForceCfg':{data}});
+ const d=await read(table([{id:4,forceColor:'A469B3'},{id:3,forceColor:'69B3A5'},{id:2,forceColor:'B3603D'},{id:1,forceColor:'FFD400'}]));
+ const expected={1:'#FFD400',2:'#B3603D',3:'#69B3A5',4:'#A469B3'};assert(d.owners.length>=3);
+ for(const o of d.owners)assert.equal(o.color,expected[o.id]);
+ for(const r of d.regions)if(r.owner>0)assert.equal(r.color,expected[r.owner]);
+ for(const p of d.points)if(p.layer==='cities'&&p.owner>0)assert.equal(p.color,expected[p.owner]);
+ for(const o of (await read(table([]))).owners)assert.equal(o.color,'#c8c8c8');
+});
 await test('本日已确认耗油不重复加巨轮维修，未决费用单列',async()=>{
  const f=await commentsEighteenFixture(),d=await readWorldOverview(f.client,f.config,f.player,f.settings,ledger,{mapLoader:async()=>f.map});assert.equal(d.fuelUsage.confirmed,12300);assert.equal(d.fuelUsage.pending,2000);assert.equal(d.fuelUsage.activities.length,7);assert.equal(d.fuelUsage.stock,99999);
 });

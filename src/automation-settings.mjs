@@ -19,7 +19,7 @@ export const DEMAND_SOURCES = [
 
 export const DEFAULT_SETTINGS = {
   schedule: taskSettings(),
-  eventActions: { compassThreshold: 10, compassDrawCount: 10 },
+  eventActions: { compassThreshold: 10, compassDrawCount: 10, merchantShipLevel: 1, merchantSpeed: false },
   loop: { rounds: 0, everySeconds: 60, tasks: true, dailies: true, world: true, heroes: false, autoReconnect: false },
   building: { enabled: true, collect: true, build: true, upgrade: true, finish: true, supply: false, disabledTypes: [], speedUp: true, keepBlueprints: 0, maxBuilds: 5, maxUpgrades: 2 },
   factory: { enabled: true, gain: true, produce: true, cooperateNative: false, disabledTypes: [], keepStock: 50, demandFirst: true, merchantFirst: false, demandPriority: DEMAND_SOURCES.map(([id]) => id), speedUpSources: [], speedUp: true, speedUpItems: [] },
@@ -43,11 +43,12 @@ export const DEFAULT_SETTINGS = {
   pirateSweep: { type: '1' },
   pirateHunt: { fleetIds: [], types: [], maxLevel: 0, minDurabilityPercent: 80, petrolReserve: 0, fuelBudget: 10000, checkEverySeconds: 15 },
   chipMine: { enabled: false, qualities: ['PURPLE'], occupyEmpty: true, guildIds: [], attackOthers: false, lowMineFallback: false, recallBeforeWar: false, cargoAfterWar: false, maxPowerPercent: 100, attackIntervalMinutes: 5, dailyAttackLimit: 0, maxFleets: 1, fleetIds: [], petrolReserve: 1000 },
+  guildAid: { skipItems: [], skipSeedMaterials: false, minMerit: 0, dailyLimit: 0 },
   resourceField: { enabled: false, fleetIds: [], types: ['种子', '汽油', '公会科技点'], petrolReserve: 1000 },
   treasure: { enabled: false, qualities: ['ORANGE'], autoJoin: true, follow: false, fleetIds: [], followNames: [], followPlayerIds: [], avoidPlayerIds: [],
     rewardItems: [], avoidNames: [], allowHostile: false, minDurabilityPercent: 80, petrolReserve: 0,
     maxProgress: 90, personalProgressLimit: 20, dailyDispatchLimit: 0, checkEverySeconds: 15, participationMode: 'untilFull', repeatAttack: true,
-    autoRepair: true, maxRepairCost: 15000, dailyRepairPetrolLimit: 20000 },
+    autoRepair: true, maxRepairCost: 15000, dailyRepairPetrolLimit: 20000, speedUpOwned: false, speedUpPerTrip: 1, speedUpDailyDiamonds: 300 },
   cityWar: { enabled: false, fleetIds: [], targetMode: 'alliance', targetPriority: 'fewestAllied', cityRefs: [], fleetCities: [], autoRepair: true,
     nativeCommissionLimit: -1, repairBelowPercent: 80, petrolReserve: 0, maxRepairCost: 15000, dailyPetrolLimit: 20000,
     dailyDispatchLimit: 10, reserveDuringWar: true, checkEverySeconds: 15 },
@@ -61,7 +62,7 @@ export const DEFAULT_SETTINGS = {
 const int = (max = 1_000_000_000, min = 0) => ({ kind: 'number', min, max });
 const strings = (max = 300) => ({ kind: 'list', max });
 const constraints = {
-  'eventActions.compassThreshold':int(999999,1), 'eventActions.compassDrawCount':int(50,1),
+  'eventActions.compassThreshold':int(999999,1), 'eventActions.compassDrawCount':int(50,1), 'eventActions.merchantShipLevel':int(5,1),
   'ads.waitSeconds':int(120,5),
   'fleetDispatch.priority': {...strings(6),values:['cityWar','pirateHunt','worldBoss','follow','treasure','radar']},
   'worldBoss.fleetIds': strings(10), 'worldBoss.minDurabilityPercent': int(100), 'worldBoss.petrolReserve': int(),
@@ -88,6 +89,7 @@ const constraints = {
   'pirateHunt.minDurabilityPercent': int(100), 'pirateHunt.petrolReserve': int(), 'pirateHunt.fuelBudget': int(), 'pirateHunt.checkEverySeconds': int(60, 5),
   'treasure.qualities': { ...strings(2), values: ['ORANGE', 'PURPLE'] },
   'chipMine.qualities': { ...strings(2), values: ['PURPLE', 'ORANGE'] }, 'chipMine.guildIds': strings(30), 'chipMine.maxPowerPercent': int(150, 1), 'chipMine.attackIntervalMinutes': int(1440), 'chipMine.dailyAttackLimit': int(30), 'chipMine.maxFleets': int(10, 1), 'chipMine.fleetIds': strings(10), 'chipMine.petrolReserve': int(),
+  'guildAid.skipItems': strings(), 'guildAid.minMerit': int(100000), 'guildAid.dailyLimit': int(200),
   'resourceField.fleetIds': strings(10), 'resourceField.types': { ...strings(3), values: ['种子', '汽油', '公会科技点'] }, 'resourceField.petrolReserve': int(),
   'treasure.fleetIds': strings(10), 'treasure.followNames': strings(30), 'treasure.followPlayerIds': strings(30),
   'treasure.rewardItems': strings(100), 'treasure.avoidNames': strings(30),
@@ -95,6 +97,7 @@ const constraints = {
   'treasure.personalProgressLimit': int(100),
   'treasure.dailyDispatchLimit': int(1000), 'treasure.checkEverySeconds': int(300, 5),
   'treasure.avoidPlayerIds': strings(100), 'treasure.participationMode': { kind: 'choice', values: ['untilFull', 'always'] },
+  'treasure.speedUpPerTrip': int(10, 1), 'treasure.speedUpDailyDiamonds': int(100000),
   'treasure.maxRepairCost': int(10000000), 'treasure.dailyRepairPetrolLimit': int(100000000),
   'cityWar.fleetIds': strings(10), 'cityWar.targetMode': { kind: 'choice', values: ['alliance', 'selected'] },
   'cityWar.targetPriority': { kind: 'choice', values: ['fewestAllied', 'original'] },
@@ -246,7 +249,7 @@ export function validateSettings(input, { partial = false, catalog = null } = {}
   if (catalog) {
     for (const [name, collection] of Object.entries({
       'building.disabledTypes': 'buildings', 'factory.disabledTypes': 'factories', 'factory.speedUpItems': 'materials',
-      'resident.blockedMaterials': 'materials', 'museum.factorMaterials': 'materials', 'museum.maps': 'maps',
+      'resident.blockedMaterials': 'materials', 'guildAid.skipItems': 'materials', 'museum.factorMaterials': 'materials', 'museum.maps': 'maps',
       'heroes.heroIds': 'heroes', 'pet.species': 'petSpecies',
       'treasure.fleetIds': 'expeditionFleets', 'treasure.rewardItems': 'materials',
       'cityWar.fleetIds': 'expeditionFleets', 'cityWar.cityRefs': 'cityTargets',
@@ -346,11 +349,11 @@ export function importAutomationSettings(document, options) {
   if (!plain(document) || ![SETTINGS_FORMAT, LEGACY_SETTINGS_FORMAT].includes(document.format) || document.version !== 1 || Object.keys(document).some(k => !['format', 'version', 'settings'].includes(k))) throw new SettingsError({ import: '请选择本工具导出的配置文件（版本 1），文件不能包含账号或凭据' });
   // 原版本1导出没有巨轮分组，只补新增默认值；既有分组仍严格校验。
   const input = plain(document.settings) ? { ...document.settings } : document.settings;
-  if (plain(input)) for (const group of ['treasure', 'cityWar', 'forge', 'antique', 'trials', 'pirateHunt', 'radar','worldBoss','resourceField','chipMine','pirateSweep','eventActions','ads']) if (!Object.hasOwn(input, group)) input[group] = copy(DEFAULT_SETTINGS[group]);
+  if (plain(input)) for (const group of ['treasure', 'cityWar', 'forge', 'antique', 'trials', 'pirateHunt', 'radar','worldBoss','resourceField','chipMine','pirateSweep','eventActions','ads','guildAid']) if (!Object.hasOwn(input, group)) input[group] = copy(DEFAULT_SETTINGS[group]);
   if (plain(input?.antique)) input.antique = { ...DEFAULT_SETTINGS.antique, ...input.antique };
   if (plain(input?.treasure)) {
     input.treasure = { ...input.treasure };
-    for (const key of ['qualities', 'avoidPlayerIds', 'participationMode', 'repeatAttack', 'autoRepair', 'maxRepairCost', 'dailyRepairPetrolLimit', 'personalProgressLimit']) {
+    for (const key of ['qualities', 'avoidPlayerIds', 'participationMode', 'repeatAttack', 'autoRepair', 'maxRepairCost', 'dailyRepairPetrolLimit', 'personalProgressLimit', 'speedUpOwned', 'speedUpPerTrip', 'speedUpDailyDiamonds']) {
       if (!Object.hasOwn(input.treasure, key)) input.treasure[key] = copy(DEFAULT_SETTINGS.treasure[key]);
     }
   }
@@ -360,6 +363,7 @@ export function importAutomationSettings(document, options) {
   if (plain(input?.loop)) input.loop = { autoReconnect: false, ...input.loop };
   if (plain(input?.schedule) && !Object.hasOwn(input.schedule, 'worldOnlineRewards')) input.schedule = { ...input.schedule, worldOnlineRewards: false };
   if (plain(input?.schedule)) input.schedule = { ...taskSettings(), ...input.schedule };
+  if (plain(input?.eventActions)) input.eventActions = { merchantShipLevel: 1, merchantSpeed: false, ...input.eventActions };
   if (plain(input?.events)) input.events = {otherOption:1,...input.events};
   if (plain(input?.pet)) input.pet={release:false,releaseQualities:[],...input.pet};
   if (plain(input?.forge)) input.forge={decompose:false,decomposeQualities:[],...input.forge};

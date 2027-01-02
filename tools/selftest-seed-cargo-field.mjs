@@ -222,7 +222,8 @@ await test('大包传输时心跳延迟不断线，持续无数据才断线', ()
     GameClient.prototype.tick.call(fake); return reason;
   };
   assert.equal(failed(1500, 1500), ''); assert.equal(failed(20000, 200), '', '仍在收数据');
-  assert.match(failed(6000, 6500), /心跳超时/);
+  assert.equal(failed(9000, 9500), '', '短暂停顿不算断线');
+  assert.match(failed(16000, 16500), /心跳超时/);
 });
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`种子备货、中型货轮与资源田专项：${passed}/${passed} 通过`);

@@ -212,9 +212,10 @@ await test('空船先买本港折价货，持货等待商情，成交后在新�
   await empty.run(merchantActivity, 'merchantTrade');
   assert.equal(empty.state.writes.length, 0);
 });
-await test('先买跌幅最大的可购货；售罄顺延，尚余一件也优先', async () => {
-  for (const [remaining, expectedId] of [[1, 4005], [0, 3008]]) {
+await test('按整船差价选货；库存太少或售罄时顺延，有港口紧缺的货优先', async () => {
+  for (const [remaining, expectedId, rare] of [[7000, 4005], [1, 3008], [0, 3008], [7000, 3008, 3008]]) {
     const f = setup();
+    f.state.radar.radar = [{ cityId: 20, rareGoodsId: rare ?? 1, specGoodsId: 0 }];
     f.state.markets[10].goods = [
       { goodsId: 3008, price: 274, stock: 0 },
       { goodsId: 4005, price: 759, stock: 7000 - remaining },
@@ -223,7 +224,6 @@ await test('先买跌幅最大的可购货；售罄顺延，尚余一件也优�
     await f.run(merchantActivity, 'merchantTrade');
     const buy = f.sent('TradeBuyRequest')[0].body;
     assert.equal(buy.goodsId, expectedId);
-    if (remaining) assert.equal(buy.buyNum, 1);
   }
 });
 await test('已售完、价格变化、非交易时段及临近结束不买入', async () => {
@@ -275,6 +275,70 @@ await test('海商王买入回包丢失，回读核对持仓后才进入下一�
   await f.run(merchantActivity, 'merchantTrade');
   assert.equal(f.sent('TradeMoveRequest').length, 1);
 });
+await test('商船达标才用钻石升级，逐级到目标，受开关、上限和保留量限制', async () => {
+  const ship = (change = () => {}) => {
+    const f = setup();
+    f.state.trade.player.profit = 300000;
+    f.settings.resources.allowDiamonds = true;
+    f.settings.resources.diamondDailyLimit = 4400;
+    f.settings.eventActions.merchantShipLevel = 5;
+    change(f);
+    return f;
+  };
+  const go = (f) => f.run(merchantActivity, 'merchantTrade');
+  const ups = (f) => f.sent('TradeCargoUpgradeRequest').length;
+  const f = ship();
+  for (let i = 0; i < 3; i++) await go(f);
+  assert.equal(f.state.trade.cargo.cargoLv, 4);
+  assert.equal(f.ledger.snapshot().counters.diamonds, 2100, '300 + 600 + 1200');
+  await go(f);
+  assert.equal(ups(f), 3, '5 级要累计利润 100 万，没到不升');
+  assert.equal(f.sent('TradeBuyRequest').length, 1, '不升级时照常走商');
+  for (const change of [
+    (x) => (x.settings.eventActions.merchantShipLevel = 1),
+    (x) => (x.settings.resources.allowDiamonds = false),
+    (x) => (x.settings.resources.diamondDailyLimit = 299),
+    (x) => (x.settings.resources.diamondThreshold = 4701),
+    (x) => (x.state.ruby = 299),
+    (x) => (x.state.trade.player.profit = 9999)
+  ]) {
+    const x = ship(change);
+    await go(x);
+    assert.equal(ups(x), 0);
+    assert.equal(x.sent('TradeBuyRequest').length, 1, '不能升级不影响走商');
+  }
+  const last = ship((x) => {
+    x.client.tradeWindow.endTime = x.now + 43200;
+    x.client.serverClockOffsetMs += 9 * 3600000;
+  });
+  await go(last);
+  assert.equal(ups(last), 0, '最后一晚空船不再升级');
+  const lost = ship((x) => (x.state.mode = 'lostAfterApply'));
+  await go(lost);
+  assert.equal(lost.ledger.pendingCounters().diamonds, 300, '回包丢失保留预算');
+  lost.state.mode = '';
+  await go(lost);
+  await go(lost);
+  assert.equal(lost.state.trade.cargo.cargoLv, 3);
+  assert.equal(ups(lost), 2, '核实后才升下一级，不重复');
+});
+await test('航行中只用已有的商会指针，默认不用', async () => {
+  const sail = (have, left, on = true) => {
+    const f = setup();
+    f.state.stock.海商王加速 = have;
+    f.settings.eventActions.merchantSpeed = on;
+    Object.assign(f.state.trade.cargo, { moveToCityId: 20, moveEndTime: f.now + left });
+    return f;
+  };
+  for (const [have, left, used] of [[9, 7100, 4], [2, 7100, 2], [9, 1400, 0], [9, 1600, 1], [0, 7100, 0]]) {
+    const f = sail(have, left);
+    await f.run(merchantActivity, 'merchantTrade');
+    assert.equal(f.sent('TradeSpeedRequest')[0]?.body.useNum ?? 0, used, have + '/' + left);
+  }
+  const off = sail(9, 7100, false);
+  await off.run(merchantActivity, 'merchantTrade');
+  assert.equal(off.state.writes.length, 0);
+});
 await test('贸易战令、已达利润、联盟任务与商情礼包逐项核验', async () => {
   const f = setup();
   await f.run(merchantActivity, 'merchantRewards');
@@ -306,7 +370,7 @@ await test('旧导出保留显式关闭值，新默认与罗盘阈值入参校�
   assert.equal(restored.schedule.compassReward, false);
   assert.equal(restored.schedule.armsRaceRewards, true);
   for (const key of ['compassSpin', 'merchantTrade', 'beautyVotes']) assert.equal(restored.schedule[key], false, key + ' 消耗型任务需主动开启');
-  assert.deepEqual(restored.eventActions, { compassThreshold: 10, compassDrawCount: 10 });
+  assert.deepEqual(restored.eventActions, { compassThreshold: 10, compassDrawCount: 10, merchantShipLevel: 1, merchantSpeed: false });
   restored.eventActions.compassDrawCount = 3;
   assert.throws(() => validateSettings(restored));
 });

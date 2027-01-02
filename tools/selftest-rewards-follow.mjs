@@ -75,6 +75,19 @@ await test('过期行军、返航和同名歧义不能触发；重复推送只�
  c.emit('message',{name:'SCFleet',body:{fleets:[{...row,owner:{...row.owner,playerId:automationWireId('9007199254740997')}}]}});assert(!matchesFollowDeparture(watch.current()[0],{follow:true,followNames:['同名'],followPlayerIds:[]},'1',watch.current()));
  c.serverClockOffsetMs=46000;assert.equal(watch.current().length,0);c.serverClockOffsetMs=0;c.emit('message',{name:'SCFleet',body:{fleets:[{...row,state:1}]}});c.emit('message',{name:'SCFleet',body:{fleets:[row]}});assert(!watch.current().some(f=>f.playerId==='9007199254740999'));off();c.emit('close');assert.equal(watch.current().length,0);
 });
+await test('名单玩家去打海盗或采矿不算去货轮；货轮位置未知时不排除',()=>{
+ const c=new EventEmitter();c.serverClockOffsetMs=0;const watch=watchTreasureTravel(c);
+ assert(watch.headingToCargo({uid:0,targetGrid:9}));c.emit('message',{name:'TreasureLootListResponse',body:{treasure:[{uid:72,gridIdx:500}]}});
+ assert(!watch.headingToCargo({uid:0,targetGrid:9}));assert(watch.headingToCargo({uid:0,targetGrid:500}));assert(watch.headingToCargo({uid:80,targetGrid:9}));
+ c.emit('close');assert(watch.headingToCargo({uid:0,targetGrid:9}));
+});
+await test('今日领奖已满时挂机只核对舰队，不逐艘查守军和排名；每次参与模式照常',async()=>{
+ const f=followFixture();f.travelers=[f.lead];const read=f.client.request;let names=[],full=true;
+ f.client.request=async(name,...rest)=>{names.push(name);const v=await read(name,...rest);return name==='TreasureLootStatsRequest'&&full?Object.assign(Object.create(Object.getPrototypeOf(v)),v,{todayRewardTimes:3}):v;};
+ const run=()=>{names=[];return runTreasureLoot(f.client,f.protocol,f.config,f.player,{getSettings:()=>f.settings,ledger:ledger()});};
+ const r=await run();assert.equal(r.rewardBlocked,true);assert.equal(f.client.writes.length,0);assert(!names.some(n=>/Defence|Rank|GuildMember/.test(n)));assert(names.includes('MyFleetsRequest'));assert(r.notes.some(n=>/领奖上限/.test(n))&&!r.notes.some(n=>/没有/.test(n)));
+ f.settings.treasure.participationMode='always';assert.equal((await run()).rewardBlocked,false);assert(names.includes('TreasureLootRankRequest'));
+});
 await test('发送前目标已返航则取消；未知派遣保持锁，预算及避战仍生效',async()=>{
  const f=followFixture();f.travelers=[f.lead];let readCount=0;f.beforeRead=name=>{if(name==='WorldInfoRequest'&&++readCount===2){f.travelers=[];f.emit([{...f.lead,state:1}]);}};
  await runTreasureLoot(f.client,f.protocol,f.config,f.player,{getSettings:()=>f.settings,ledger:ledger()});assert.equal(f.client.writes.length,0);

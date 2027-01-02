@@ -13,8 +13,12 @@ const MEMBER_REQUESTS = new Set([
 
 export const TICK_INTERVAL_MS = 1000;
 // 世界地图等大包传输时 pong 会排在后面；按“持续无任何数据”判断断线，不能只看 pong 是否在 1 秒内返回。
-export const PING_TIMEOUT_MS = 5000;
+// 电脑繁忙时本进程也会停顿几秒，太短会把停顿当成断线。
+export const PING_TIMEOUT_MS = 15000;
 export const LOGIN_TIMEOUT_MS = 15000;
+// protocol.LoginResult。维护、繁忙、未开服是暂时的，稍后可再试；其余要先处理账号或凭证。
+const LOGIN_RESULTS = { 1: '服务器维护中', 2: '登录参数无效，凭证可能已过期', 3: '账号被禁止登录', 4: '服务器繁忙', 5: '该区服不允许新建角色', 6: '渠道编号不符', 7: '账号已注销', 100: '服务器返回未知登录错误', 101: '服务器尚未开放' };
+export const temporaryLoginFailure = error => [1, 4, 101].includes(error?.loginResponse?.result);
 export const ACK_DELAY_MS = 1000;
 export const HEARTBEAT_DEADLINE_MS = 604800000 + TICK_INTERVAL_MS;
 
@@ -143,8 +147,9 @@ export class GameClient extends EventEmitter {
 
     if (body.result !== 0) {
       this.socket = null;
+      try { socket.close(); } catch { /* 已关闭 */ }
       this.setState('REJECTED', `result=${body.result} ${body.errorMessage || ''}`);
-      const error = new Error(`login rejected: result=${body.result} ${body.errorMessage || ''}`);
+      const error = new Error('服务器拒绝登录：' + (LOGIN_RESULTS[body.result] ?? '原因未知') + '（代码 ' + body.result + (body.errorMessage ? '，' + body.errorMessage : '') + '）');
       error.loginResponse = body;
       throw error;
     }
@@ -399,8 +404,12 @@ export class GameClient extends EventEmitter {
   tick() {
     if (!this.stopping) {
       const now = Date.now();
+      // 本进程刚停顿过时，停顿期间到达的数据还没处理，留到下一次再判断。
+      const stalled = now - (this.lastTickAt ?? now) > TICK_INTERVAL_MS * 3;
+      this.lastTickAt = now;
       if (this.connected) {
         if (this.lastPingTimestamp > 0) {
+          if (stalled) return this.emit('tick', this.snapshot());
           if (now - Math.max(this.lastPingTimestamp, this.lastResponseAt) > PING_TIMEOUT_MS) {
             this.emit('warn', 'ping timeout');
             this.lastPingTimestamp = 0;

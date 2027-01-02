@@ -65,7 +65,7 @@ export async function itemBalance(client, id) {
 // 同一期同玩法的未知结果必须通过游戏状态核实，重新连接也不能换个目标绕过。
 export async function checkedAction(
   ctx,
-  { scope, before, expected, label, allowed, send, inspect, matches, accept }
+  { scope, before, expected, label, allowed, send, inspect, matches, accept, counters = {}, limits = {} }
 ) {
   if (!ctx.enabled() || !allowed()) return waiting(ctx, '开关或活动时间已变化');
   if (!ctx.ledger) return waiting(ctx, '账号执行记录不可用');
@@ -84,7 +84,12 @@ export async function checkedAction(
   delete identity.start; // 发送时刻用于回读核对，不改变动作的防重标识。
   const key = 'event-action:' + digest([scope, identity, before]);
   if (ctx.ledger.hasKey(key)) return waiting(ctx, '本次状态已处理，等待下一次更新');
-  const ticket = ctx.ledger.reserve({}, {}, {}, { uniqueKey: key, details: { scope, expected } });
+  let ticket;
+  try {
+    ticket = ctx.ledger.reserve(counters, limits, {}, { uniqueKey: key, details: { scope, expected } });
+  } catch (error) {
+    return waiting(ctx, label + '：' + error.message);
+  }
   if (!ctx.enabled() || !allowed()) {
     ctx.ledger.cancel(ticket);
     return;
